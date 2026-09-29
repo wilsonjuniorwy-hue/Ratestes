@@ -91,6 +91,7 @@ export interface Cautela {
   is_emergencial?: boolean;
   motivo_emergencial?: string;
   id_quartel?: string;   // UUID do quartel
+  pendente_envio?: boolean;
 }
 
 export interface CautelaItem {

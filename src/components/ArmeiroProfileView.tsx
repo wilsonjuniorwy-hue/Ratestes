@@ -12,9 +12,10 @@ interface ArmeiroProfileViewProps {
   authenticatedPerfil: string;
   setActiveArmeiroMatricula: (matricula: string) => void;
   alterarSenhaArmeiro: (matricula: string, novaSenha: string) => Promise<{ success: boolean; error?: string }>;
-  cadastrarPolicial: (novoPolicial: Usuario) => Promise<{ success: boolean; error?: string }>;
+  cadastrarPolicial: (novoPolicial: Usuario) => Promise<{ success: boolean; error?: string; aviso?: string }>;
   editarPolicial: (matricula: string, dadosAtualizados: Partial<Usuario>) => Promise<{ success: boolean }>;
   excluirUsuario: (matricula: string) => Promise<{ success: boolean }>;
+  ativarAcessoArmeiro: (matricula: string, senha: string) => Promise<{ success: boolean; error?: string }>;
 }
 
 export function ArmeiroProfileView({
@@ -25,7 +26,8 @@ export function ArmeiroProfileView({
   alterarSenhaArmeiro,
   cadastrarPolicial,
   editarPolicial,
-  excluirUsuario
+  excluirUsuario,
+  ativarAcessoArmeiro
 }: ArmeiroProfileViewProps) {
   // Filtrar todos os usuários com perfil de armeiro
   const armorersList = usuarios.filter(u => u.perfil === 'armeiro_gestor');
@@ -58,6 +60,7 @@ const sanitizeNomeUsuario = (value: string): string => {
   const [newSenha, setNewSenha] = useState('');
   const [regError, setRegError] = useState('');
   const [regSuccess, setRegSuccess] = useState('');
+  const [regAviso, setRegAviso] = useState('');
   const [isRegistering, setIsRegistering] = useState(false);
 
   // Estados locais para gerenciamento de armeiros (Admin)
@@ -310,12 +313,39 @@ const sanitizeNomeUsuario = (value: string): string => {
     }
   };
 
+  // Ativar acesso de armeiro existente
+  const handleAtivarAcesso = async (u: Usuario) => {
+    setActionError('');
+    setActionSuccess('');
+
+    const senha = window.prompt(`Defina a senha inicial (mínimo 6 caracteres) para ativar o acesso de ${u.nome_de_guerra || u.nome} (${formatMatriculaExibicao(u.matricula)}):`);
+    if (senha === null) return;
+
+    const senhaTrim = senha.trim();
+    if (senhaTrim.length < 6) {
+      setActionError('A senha inicial precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+
+    try {
+      const res = await ativarAcessoArmeiro(u.matricula, senhaTrim);
+      if (!res.success) {
+        setActionError(res.error || 'Erro ao ativar acesso do armeiro.');
+      } else {
+        setActionSuccess(`Acesso (login) do armeiro ${u.nome_de_guerra || u.matricula} ativado com sucesso!`);
+      }
+    } catch (err: any) {
+      setActionError(err.message || 'Erro inesperado ao ativar acesso.');
+    }
+  };
+
   // Cadastrar armeiro submit
   const handleCadastrarArmeiro = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRegistering) return;
     setRegError('');
     setRegSuccess('');
+    setRegAviso('');
 
     const internalMatricula = formatMatriculaArmeiroInterna(newMatricula);
     const nomeNorm = newNome.trim();
@@ -325,6 +355,11 @@ const sanitizeNomeUsuario = (value: string): string => {
 
     if (!internalMatricula || !nomeNorm || !guerraNorm || !senhaNorm) {
       setRegError('Preencha todos os campos do formulário.');
+      return;
+    }
+
+    if (senhaNorm.length < 6) {
+      setRegError('A senha inicial do armeiro precisa ter pelo menos 6 caracteres.');
       return;
     }
 
@@ -357,6 +392,14 @@ const sanitizeNomeUsuario = (value: string): string => {
       const result = await cadastrarPolicial(novoArmeiro);
       if (result && !result.success) {
         setRegError(result.error || 'Erro ao cadastrar armeiro.');
+      } else if (result?.aviso) {
+        setNewMatricula('');
+        setNewNome('');
+        setNewNomeDeGuerra('');
+        setNewNomeUsuario('');
+        setNewSenha('');
+        setNewPosto('Sargento');
+        setRegAviso(result.aviso);
       } else {
         setNewMatricula('');
         setNewNome('');
@@ -416,6 +459,9 @@ const sanitizeNomeUsuario = (value: string): string => {
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] font-mono text-slate-450 pt-0.5">
                   <span>Matrícula: <strong className="text-cyan-400">{activeArmeiro?.matricula}</strong></span>
                   <span>Guerra: <strong className="text-slate-300">{activeArmeiro?.nome_de_guerra}</strong></span>
+                  {activeArmeiro?.nome_usuario && (
+                    <span>Usuário: <strong className="text-amber-300">{activeArmeiro.nome_usuario.toUpperCase()}</strong></span>
+                  )}
                 </div>
               </div>
             </div>
@@ -649,11 +695,12 @@ const sanitizeNomeUsuario = (value: string): string => {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono font-bold text-slate-455 uppercase tracking-wide block">Senha Inicial:</label>
+                  <label className="text-[10px] font-mono font-bold text-slate-455 uppercase tracking-wide block">Senha Inicial (mínimo 6 caracteres):</label>
                   <input
                     type="password"
                     required
-                    placeholder="Defina a senha..."
+                    minLength={6}
+                    placeholder="Min. 6 caracteres..."
                     value={newSenha}
                     onChange={(e) => setNewSenha(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-805 p-2.5 text-xs font-mono text-slate-200 focus:outline-none rounded-lg focus:ring-1 focus:ring-blue-500/20"
@@ -665,6 +712,13 @@ const sanitizeNomeUsuario = (value: string): string => {
                 <div className="bg-red-955/30 border border-red-900/40 p-2.5 rounded-lg text-[10px] text-red-400 font-mono flex items-start gap-2 animate-pulse">
                   <ShieldAlert className="h-4 w-4 shrink-0 text-red-500" />
                   <span>{regError}</span>
+                </div>
+              )}
+
+              {regAviso && (
+                <div className="bg-amber-950/40 border border-amber-500/50 p-3 rounded-lg text-xs text-amber-300 font-mono flex items-start gap-2">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                  <span>{regAviso}</span>
                 </div>
               )}
 
@@ -693,13 +747,15 @@ const sanitizeNomeUsuario = (value: string): string => {
 
       </div>
 
-      {/* Seção de Gestão de Armeiros - Apenas para o Admin SGT Wagner Torres */}
-      {authenticatedPerfil === 'admin' && (
+      {/* Seção de Gestão de Armeiros */}
+      {(authenticatedPerfil === 'admin' || authenticatedPerfil === 'armeiro_gestor') && (
         <div className="bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-xl p-5 shadow-lg space-y-4">
           <div className="border-b border-slate-850 pb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Shield className="h-4.5 w-4.5 text-cyan-400" />
-              <h3 className="text-xs font-bold font-mono text-slate-200 uppercase tracking-widest">Painel Administrativo: Operadores do Paiol (Armeiros)</h3>
+              <h3 className="text-xs font-bold font-mono text-slate-200 uppercase tracking-widest">
+                {authenticatedPerfil === 'admin' ? 'Painel Administrativo: Operadores do Paiol (Armeiros)' : 'Operadores do Paiol (Armeiros)'}
+              </h3>
             </div>
             <span className="text-[9px] font-mono text-slate-500">Total: {armorersList.length} cadastrados</span>
           </div>
@@ -741,7 +797,7 @@ const sanitizeNomeUsuario = (value: string): string => {
                           <select
                             value={normalizarPostoExtenso(editPosto)}
                             onChange={(e) => setEditPosto(e.target.value)}
-                            className="bg-slate-950 border border-slate-800 p-1.5 rounded text-xs text-slate-205 focus:outline-none cursor-pointer"
+                            className="bg-slate-955 border border-slate-800 p-1.5 rounded text-xs text-slate-205 focus:outline-none cursor-pointer"
                           >
                             {POSTOS_GRADUACOES_EXTENSO.map(p => (
                               <option key={p} value={p}>{p}</option>
@@ -791,7 +847,9 @@ const sanitizeNomeUsuario = (value: string): string => {
                             className="bg-slate-950 border border-slate-800 p-1.5 rounded text-xs font-mono uppercase text-cyan-300 focus:outline-none w-full"
                           />
                         ) : (
-                          <span className="font-mono text-amber-300 text-[11px] font-semibold">{u.nome_usuario ? u.nome_usuario.toUpperCase() : <em className="text-slate-600 font-normal">Nâo definido (usar matrícula)</em>}</span>
+                          <span className="font-mono text-amber-300 text-[11px] font-semibold">
+                            {u.nome_usuario ? u.nome_usuario.toUpperCase() : <em className="text-slate-600 font-normal">Não definido (usar matrícula)</em>}
+                          </span>
                         )}
                       </td>
 
@@ -829,24 +887,42 @@ const sanitizeNomeUsuario = (value: string): string => {
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-end gap-3.5">
-                            <button
-                              onClick={() => startEditing(u)}
-                              className="text-cyan-400 hover:text-cyan-300 font-mono font-bold text-[10px] uppercase tracking-wider cursor-pointer"
-                            >
-                              Editar
-                            </button>
-                            {u.perfil !== 'admin' ? (
+                          <div className="flex items-center justify-end gap-2.5">
+                            {u.perfil === 'armeiro_gestor' && !u.auth_user_id && (
                               <button
-                                onClick={() => handleDeleteUser(u)}
-                                className="text-red-400 hover:text-red-300 font-mono font-bold text-[10px] uppercase tracking-wider cursor-pointer"
+                                onClick={() => handleAtivarAcesso(u)}
+                                className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-mono font-bold text-[10px] uppercase tracking-wider px-2.5 py-1 rounded cursor-pointer transition-colors"
                               >
-                                Apagar
+                                Ativar acesso
                               </button>
+                            )}
+                            {authenticatedPerfil === 'admin' ? (
+                              <>
+                                <button
+                                  onClick={() => startEditing(u)}
+                                  className="text-cyan-400 hover:text-cyan-300 font-mono font-bold text-[10px] uppercase tracking-wider cursor-pointer"
+                                >
+                                  Editar
+                                </button>
+                                {u.perfil !== 'admin' ? (
+                                  <button
+                                    onClick={() => handleDeleteUser(u)}
+                                    className="text-red-400 hover:text-red-300 font-mono font-bold text-[10px] uppercase tracking-wider cursor-pointer"
+                                  >
+                                    Apagar
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-600 font-mono text-[10px] uppercase cursor-not-allowed select-none" title="Conta de administrador protegida">
+                                    Bloqueado
+                                  </span>
+                                )}
+                              </>
                             ) : (
-                              <span className="text-slate-600 font-mono text-[10px] uppercase cursor-not-allowed select-none" title="Conta de administrador protegida">
-                                Bloqueado
-                              </span>
+                              u.auth_user_id ? (
+                                <span className="text-emerald-450 font-mono text-[10px] uppercase font-semibold">
+                                  Acesso Ativo
+                                </span>
+                              ) : null
                             )}
                           </div>
                         )}

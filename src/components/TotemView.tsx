@@ -318,6 +318,7 @@ export function TotemView({
   const [pinError, setPinError] = React.useState('');
   const [motivoEmergencialInput, setMotivoEmergencialInput] = React.useState('');
   const [isSubmittingCautela, setIsSubmittingCautela] = React.useState(false);
+  const [isSlowSubmission, setIsSlowSubmission] = React.useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [forcePermitirMaisItens, setForcePermitirMaisItens] = React.useState(false);
@@ -736,6 +737,10 @@ export function TotemView({
       }
 
       setIsSubmittingCautela(true);
+      setIsSlowSubmission(false);
+      const timerEmergencial = setTimeout(() => {
+        setIsSlowSubmission(true);
+      }, 5000);
       try {
         const newCautela = await processEfetivarCautela(
           loggedUser.matricula, 
@@ -758,7 +763,9 @@ export function TotemView({
       } catch (err) {
         console.error('Erro ao efetivar cautela emergencial:', err);
       } finally {
+        clearTimeout(timerEmergencial);
         setIsSubmittingCautela(false);
+        setIsSlowSubmission(false);
       }
       return;
     }
@@ -770,12 +777,16 @@ export function TotemView({
       return;
     }
 
+    setIsSubmittingCautela(true);
+    setIsSlowSubmission(false);
+    const timerNormal = setTimeout(() => {
+      setIsSlowSubmission(true);
+    }, 5000);
+
     try {
-      setIsSubmittingCautela(true);
       const { matches } = await comparePassword(pinValue, loggedUser.senha_hash);
       if (!matches) {
         setPinError('Inconsistência cadastral. Senha de assinatura digital incorreta.');
-        setIsSubmittingCautela(false);
         return;
       }
 
@@ -816,7 +827,9 @@ export function TotemView({
     } catch (err) {
       console.error('Erro ao efetivar cautela:', err);
     } finally {
+      clearTimeout(timerNormal);
       setIsSubmittingCautela(false);
+      setIsSlowSubmission(false);
     }
   };
 
@@ -1522,7 +1535,7 @@ export function TotemView({
                       )
                     }
                   >
-                    <span>{isSubmittingCautela ? 'Gravando Cautela...' : (isEmergencyMode ? 'Efetivar Cautela Emergencial' : 'Assinar & Cautelar')}</span>
+                    <span>{isSubmittingCautela ? (isSlowSubmission ? 'Internet lenta, aguarde. Não refaça.' : 'Gravando Cautela...') : (isEmergencyMode ? 'Efetivar Cautela Emergencial' : 'Assinar & Cautelar')}</span>
                     <ChevronRight className="h-4.5 w-4.5" />
                   </button>
                 </div>
@@ -1538,11 +1551,21 @@ export function TotemView({
                 className="p-6 md:p-8 space-y-6 flex-1 flex flex-col justify-center text-center max-w-3xl mx-auto w-full" 
                 id="policial-success-step"
               >
+                {generatedCautela.pendente_envio && (
+                  <div className="bg-amber-500/20 border-2 border-amber-500 rounded-xl p-4 text-center shadow-lg">
+                    <p className="text-xs md:text-sm font-bold font-mono text-amber-300 uppercase tracking-wide">
+                      CAUTELA GUARDADA NESTE COMPUTADOR. Sem internet agora. Ela será enviada sozinha quando a conexão voltar. NÃO REFAÇA esta cautela.
+                    </p>
+                  </div>
+                )}
+
                 <div className="space-y-2.5">
                   <div className="bg-emerald-500/10 text-emerald-450 w-20 h-20 rounded-full flex items-center justify-center mx-auto border border-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.15)] glow-emerald">
                     <CheckCircle className="h-11 w-11 text-emerald-400" />
                   </div>
-                  <span className="text-xs text-emerald-450 font-bold uppercase tracking-wider font-mono block">TRANSAÇÃO RELACIONAL ACID CONCLUÍDA</span>
+                  <span className={`text-xs font-bold uppercase tracking-wider font-mono block ${generatedCautela.pendente_envio ? 'text-amber-400' : 'text-emerald-450'}`}>
+                    {generatedCautela.pendente_envio ? 'CAUTELA REGISTRADA — AGUARDANDO ENVIO' : 'TRANSAÇÃO RELACIONAL ACID CONCLUÍDA'}
+                  </span>
                   <h3 className="text-2xl font-black text-white font-mono uppercase tracking-wide">Guia Eletrônica de Cautela Emitida</h3>
                   <p className="text-sm text-slate-350 leading-relaxed font-sans max-w-2xl mx-auto">A carga foi debitada no estoque do paiol e associada à sua matrícula. O armamento está liberado na portaria.</p>
                 </div>
@@ -1910,7 +1933,7 @@ export function TotemView({
                         }`}
                       >
                         <FileCheck2 className="h-4 w-4" />
-                        <span>{isSubmittingCautela ? 'Gravando Cautela...' : 'Confirmar & Cautelar'}</span>
+                        <span>{isSubmittingCautela ? (isSlowSubmission ? 'Internet lenta, aguarde. Não refaça.' : 'Gravando Cautela...') : 'Confirmar & Cautelar'}</span>
                       </button>
                     </div>
                   )}

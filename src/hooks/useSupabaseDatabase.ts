@@ -248,7 +248,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         fetchAllPaginated<any>((from, to) =>
           supabase
             .from('usuarios')
-            .select('matricula, nome, nome_de_guerra, perfil, posto_graduacao, situacao_cautela, data_ultimo_teste_psicologico, motivo_suspensao, id_quartel, tentativas_login, bloqueado_ate, senha_hash, auth_user_id, assinatura_foto')
+            .select('matricula, nome, nome_de_guerra, perfil, posto_graduacao, situacao_cautela, data_ultimo_teste_psicologico, motivo_suspensao, id_quartel, tentativas_login, bloqueado_ate, senha_hash, auth_user_id, assinatura_foto, nome_usuario')
             .is('deletado_em', null)
             .order('matricula', { ascending: true })
             .range(from, to)
@@ -908,8 +908,91 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     );
   };
 
+  // Helper para chamar a Edge Function criar-armeiro-auth
+  const chamarCriarAcessoArmeiro = async (
+    matricula: string,
+    senha: string
+  ): Promise<{ success: boolean; error?: string; auth_user_id?: string }> => {
+    try {
+      const matriculaNorm = matricula.trim().toUpperCase();
+      const { data, error } = await supabase.functions.invoke('criar-armeiro-auth', {
+        body: { matricula: matriculaNorm, senha }
+      });
+
+      if (error) {
+        let msg = error.message || 'Erro ao chamar função de criação de login.';
+        try {
+          const corpo = await (error as any).context?.json?.();
+          if (corpo && typeof corpo === 'object' && corpo.error) {
+            msg = String(corpo.error);
+          }
+        } catch {
+          // ignora se json falhar
+        }
+        return { success: false, error: msg };
+      }
+
+      if (data && data.error) {
+        return { success: false, error: String(data.error) };
+      }
+
+      if (data?.auth_user_id) {
+        setUsuarios(prev => prev.map(u =>
+          u.matricula.trim().toUpperCase() === matriculaNorm
+            ? { ...u, auth_user_id: data.auth_user_id }
+            : u
+        ));
+        return { success: true, auth_user_id: data.auth_user_id };
+      }
+
+      return { success: false, error: 'Resposta inesperada da função de acesso.' };
+    } catch (err: any) {
+      let msg = err?.message || 'Falha de rede ao ativar acesso do armeiro.';
+      try {
+        const corpo = await (err as any).context?.json?.();
+        if (corpo && typeof corpo === 'object' && corpo.error) {
+          msg = String(corpo.error);
+        }
+      } catch {
+        // ignora se json falhar
+      }
+      return { success: false, error: msg };
+    }
+  };
+
+  // Ativar acesso de armeiro existente sem login
+  const ativarAcessoArmeiro = async (
+    matricula: string,
+    senha: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isOnline) {
+      return { success: false, error: 'Ativar o acesso precisa de internet.' };
+    }
+    if (!senha || senha.length < 6) {
+      return { success: false, error: 'A senha precisa ter pelo menos 6 caracteres.' };
+    }
+
+    const resultado = await chamarCriarAcessoArmeiro(matricula, senha);
+    if (!resultado.success) {
+      return { success: false, error: resultado.error || 'Erro ao ativar acesso do armeiro.' };
+    }
+
+    const matNorm = matricula.trim().toUpperCase();
+    registrarLogAuditoria(
+      activeArmeiroMatricula || 'SYS-AM',
+      'cadastro_militar',
+      `Acesso (login) do armeiro ${matNorm} ativado.`
+    );
+
+    return { success: true };
+  };
+
   // ---- CADASTRO DE NOVO POLICIAL MILITAR ----
-  const cadastrarPolicial = async (novoPolicial: Usuario): Promise<{ success: boolean; error?: string }> => {
+  const cadastrarPolicial = async (novoPolicial: Usuario): Promise<{ success: boolean; error?: string; aviso?: string }> => {
+    if (novoPolicial.perfil === 'armeiro_gestor' && !isOnline) {
+      return { success: false, error: 'O cadastro de armeiro precisa de internet (para criar o login dele).' };
+    }
+
     const rawSenha = novoPolicial.senha_hash;
     
     try {
@@ -978,67 +1061,18 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
 
       // Se o usuário cadastrado for armeiro_gestor, chama a Edge Function para criar a conta no Auth e vincular
       if (novoPolicial.perfil === 'armeiro_gestor') {
-        let slugQuartel = 'cavalaria';
-
-        // 1. Tentar ler o slug da lista local em memória
-        const quartelEmMemoria = quarteis.find(q => q.id === finalQuartelId);
-        if (quartelEmMemoria && quartelEmMemoria.slug) {
-          slugQuartel = quartelEmMemoria.slug;
-        } else {
-          // 2. Extrair do JWT do usuário logado na sessão local (sem chamadas ao banco)
-          try {
-            const { data: { session } } = await supabase.auth.getSession();
-            const sessionEmail = session?.user?.email;
-            if (sessionEmail && sessionEmail.includes('@') && !sessionEmail.includes('@admin.pm')) {
-              const extraido = sessionEmail.split('@')[1]?.split('.')[0];
-              if (extraido) {
-                slugQuartel = extraido;
-              }
-            }
-          } catch (sessionErr) {
-            console.error('Erro ao ler e-mail da sessão para extrair slug:', sessionErr);
-          }
-
-          // 3. Select direto no banco se ainda continuar padrão
-          if (slugQuartel === 'cavalaria' && finalQuartelId) {
-            try {
-              const { data: qData } = await supabase
-                .from('quarteis')
-                .select('slug')
-                .eq('id', finalQuartelId)
-                .maybeSingle();
-              
-              if (qData && qData.slug) {
-                slugQuartel = qData.slug;
-              }
-            } catch (qErr) {
-              console.error('Erro ao buscar slug do quartel no banco de dados:', qErr);
-            }
-          }
-        }
-
-        const emailCalculado = `${novoPolicial.matricula.trim().toLowerCase()}@${slugQuartel.trim().toLowerCase()}.pm`;
-
-        try {
-          const { data, error: funcError } = await supabase.functions.invoke('criar-armeiro-auth', {
-            body: { 
-              matricula: novoPolicial.matricula, 
-              senha: rawSenha,
-              email: emailCalculado
-            }
-          });
-
-          if (funcError || (data && data.error)) {
-            const errMsg = funcError?.message || data?.error || 'Erro desconhecido na Edge Function';
-            console.warn('Erro na Edge Function ao criar conta no Auth (prosseguindo sem Auth para auto-cadastro no primeiro login):', errMsg);
-            // NÃO revertemos a inserção na tabela usuarios. O login portal cuidará de auto-cadastrar no Auth no primeiro login.
-          } else if (data && data.auth_user_id) {
-            // Atualizar o estado local com o auth_user_id gerado
-            setUsuarios(prev => prev.map(u => u.matricula === novoPolicial.matricula ? { ...u, auth_user_id: data.auth_user_id } : u));
-          }
-        } catch (funcErr: any) {
-          console.warn('Falha de rede ao invocar Edge Function (prosseguindo sem Auth para auto-cadastro no primeiro login):', funcErr);
-          // NÃO revertemos a inserção na tabela usuarios. O login portal cuidará de auto-cadastrar no Auth no primeiro login.
+        const resAcesso = await chamarCriarAcessoArmeiro(novoPolicial.matricula, rawSenha);
+        if (!resAcesso.success) {
+          const erroMsg = resAcesso.error || 'Erro desconhecido ao ativar acesso.';
+          registrarLogAuditoria(
+            activeArmeiroMatricula || 'SYS-AM',
+            'cadastro_militar',
+            `Armeiro ${novoPolicial.matricula} cadastrado SEM acesso: ${erroMsg}`
+          );
+          return {
+            success: true,
+            aviso: `Armeiro cadastrado, mas o acesso NÃO foi ativado: ${erroMsg} Use o botão "Ativar acesso" na lista de armeiros.`
+          };
         }
       }
 
@@ -1642,6 +1676,13 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       'registro_cautela', 
       `Cautela ${novaCautela.id_cautela} autorizada pelo armeiro para o policial ${user.posto_graduacao || ''} ${user.nome_de_guerra || user.nome} (Matrícula: ${matriculaPolicial}). Itens: ${Object.entries(groupedCart).map(([id, qty]) => `${id} (x${qty})`).join(', ')}.`
     );
+
+    if (!isOnline) {
+      return {
+        ...novaCautela,
+        pendente_envio: true
+      };
+    }
 
     return novaCautela;
   };
@@ -2721,18 +2762,10 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             
             if (userToInsert.perfil === 'armeiro_gestor' && rawSenha) {
               try {
-                let slugQuartel = 'cavalaria';
-                const quartelEmMemoria = quarteis.find(q => q.id === userToInsert.id_quartel);
-                if (quartelEmMemoria && quartelEmMemoria.slug) {
-                  slugQuartel = quartelEmMemoria.slug;
-                }
-                const emailCalculado = `${userToInsert.matricula.trim().toLowerCase()}@${slugQuartel.trim().toLowerCase()}.pm`;
-                
                 await supabase.functions.invoke('criar-armeiro-auth', {
                   body: { 
-                    matricula: userToInsert.matricula, 
-                    senha: rawSenha,
-                    email: emailCalculado
+                    matricula: userToInsert.matricula.trim().toUpperCase(), 
+                    senha: rawSenha
                   }
                 });
               } catch (funcErr) {
@@ -2865,6 +2898,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     registrarLogAuditoria,
     cadastrarSenha,
     cadastrarPolicial,
+    ativarAcessoArmeiro,
     editarPolicial,
     excluirUsuario,
     excluirPolicialTotal,

@@ -617,6 +617,7 @@ export default function FlowSimulator({
             cadastrarPolicial={db.cadastrarPolicial}
             editarPolicial={db.editarPolicial}
             excluirUsuario={db.excluirUsuario}
+            ativarAcessoArmeiro={db.ativarAcessoArmeiro}
           />
         </ErrorBoundary>
       )}
