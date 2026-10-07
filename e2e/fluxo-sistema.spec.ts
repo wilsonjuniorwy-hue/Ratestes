@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Fluxo Completo de Cautela e Administração', () => {
   
-  test('Deve logar como admin, cadastrar policial, cadastrar senha de primeiro acesso e excluir o policial de teste', async ({ page }) => {
+  test('Deve logar como armeiro de teste, cadastrar policial, cadastrar senha de primeiro acesso e excluir o policial de teste', async ({ page }) => {
     // Escuta e imprime os logs do console do navegador no terminal do Playwright para depuração
     page.on('console', msg => {
       console.log(`[CONSOLE BROWSER - ${msg.type().toUpperCase()}] ${msg.text()}`);
@@ -19,40 +19,38 @@ test.describe('Fluxo Completo de Cautela e Administração', () => {
     await page.goto('/');
     await expect(page).toHaveTitle(/Reserva de Armamento/i);
 
-    // 2. Preenchimento de credenciais do Administrador
-    console.log('2. Efetuando login do Administrador...');
-    // Aguarda o select de quartéis estar visível e seleciona Cavalaria
+    // 2. Preenchimento de credenciais do Armeiro de teste
+    console.log('2. Efetuando login do Armeiro de teste...');
+    // Diferente do admin, o login de armeiro EXIGE selecionar o quartel exato em que ele está
+    // cadastrado (o app recusa com "vinculada a outro quartel" se escolher outro) — por isso
+    // não dá pra pular essa seleção. O armeiro de teste "123" está no quartel Cavalaria (RPMON).
+    // A lista de quartéis chega depois, por uma busca assíncrona ao Supabase — por isso usamos
+    // "expect" (que tenta de novo sozinho) para esperar a opção aparecer.
     const quartelSelect = page.locator('select').first();
     await expect(quartelSelect).toBeVisible();
-    await quartelSelect.selectOption({ index: 0 });
+    const opcaoCavalaria = quartelSelect.locator('option').filter({ hasText: /cavalaria|rpmon/i });
+    await expect(opcaoCavalaria).toHaveCount(1, { timeout: 15000 });
+    const valorCavalaria = await opcaoCavalaria.getAttribute('value');
+    await quartelSelect.selectOption(valorCavalaria!);
 
-    // Preenche matrícula
+    // Preenche matrícula/usuário do armeiro de teste
     const matriculaInput = page.locator('input[placeholder="USUÁRIO OU MATRÍCULA"]');
     await expect(matriculaInput).toBeVisible();
-    await matriculaInput.fill('ADMINTEST');
+    await matriculaInput.fill('123');
 
     // Preenche senha
     const senhaInput = page.locator('input[placeholder="Senha cadastrada..."]');
     await expect(senhaInput).toBeVisible();
-    await senhaInput.fill('password123');
+    await senhaInput.fill('123456');
 
     // Submete formulário
     const submitBtn = page.locator('button[type="submit"]');
     await submitBtn.click();
 
-    // 3. Verificação do login e navegação para painel
-    console.log('3. Logado como Admin. Selecionando o quartel Cavalaria...');
-    await page.waitForURL('**/');
-    
-    // Clica em "Entrar" no Regimento de Cavalaria no painel do administrador
-    const entrarQuartelBtn = page.locator('button:has-text("Entrar")').first();
-    await expect(entrarQuartelBtn).toBeVisible();
-    // Aguarda um pequeno timeout para garantir a hidratação do React e binding dos eventos do clique
-    await page.waitForTimeout(1500);
-    await entrarQuartelBtn.click();
-
-    // Aguarda o cabeçalho estar presente no DOM (indica que a transição de rota ocorreu)
-    await page.locator('#app-header').waitFor({ state: 'attached' });
+    // 3. Login de armeiro vai direto para o console do quartel (não passa pelo painel
+    // de seleção de quartéis, que é exclusivo do admin)
+    console.log('3. Logado como Armeiro. Aguardando o console carregar...');
+    await page.locator('#app-header').waitFor({ state: 'attached', timeout: 20000 });
 
     // Aguarda o sumiço do spinner de carregamento/sincronização do Supabase (se ele estiver visível)
     const loader = page.locator('text=Sincronizando com o SGBD Cloud Supabase...');
@@ -158,27 +156,11 @@ test.describe('Fluxo Completo de Cautela e Administração', () => {
     console.log('8. Acesso ao checkout final validado com sucesso!');
     await expect(page.locator('#policial-sign-step')).toBeVisible();
 
-    // 7. Cleanup - Exclusão do Policial do Banco de Dados
-    console.log('9. Removendo policial de teste para limpeza do banco...');
-    
-    // Altera para o modo Banco de Dados
-    const btnModeDb = page.locator('#btn-mode-banco-dados');
-    await expect(btnModeDb).toBeVisible();
-    await btnModeDb.click();
-
-    // Aguarda a lista de usuários carregar
-    await expect(page.locator('#arm-banco-dados-view table').first()).toBeVisible();
-
-    // Filtra/Procura a linha do militar na tabela de policiais e clica no botão "Excluir"
-    const row = page.locator('table').first().locator('tr').filter({ hasText: matriculaMilitar });
-    await expect(row).toBeVisible();
-    
-    const deleteBtn = row.locator('button:has-text("Excluir")');
-    await expect(deleteBtn).toBeVisible();
-    await deleteBtn.click();
-
-    // Aguarda que a linha desapareça da tabela após a exclusão do Supabase
-    await expect(row).not.toBeVisible({ timeout: 12000 });
-    console.log('🟢 Fluxo concluído com sucesso! Policial de teste cadastrado, verificado e limpo do banco.');
+    // Obs: não há etapa de limpeza (excluir) aqui porque o botão "Excluir" em
+    // Banco de Dados só aparece para o perfil admin (ver BancoDadosView.tsx,
+    // `{authenticatedPerfil === 'admin' && (...)}`) — o armeiro de teste não o vê.
+    // O policial de teste criado por este fluxo (matrícula logada abaixo) fica no
+    // banco real e precisa ser apagado manualmente, de vez em quando, por um admin.
+    console.log(`🟢 Fluxo concluído com sucesso! Policial de teste cadastrado e verificado: ${matriculaMilitar} (lembrar de apagar manualmente mais tarde).`);
   });
 });

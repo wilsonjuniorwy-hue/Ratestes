@@ -23,7 +23,9 @@ export default defineConfig({
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     /* Base URL to use in actions like `await page.goto('/')`. */
-    baseURL: 'http://localhost:3000',
+    // Porta 3001 (em vez da 3000 padrão) para não brigar com outro projeto
+    // que porventura já esteja rodando na 3000 nesta máquina.
+    baseURL: 'http://localhost:3001',
     /* Collect trace when retrying a failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
@@ -40,8 +42,10 @@ export default defineConfig({
 
   /* Run your local dev server before starting the tests */
   webServer: {
-    command: 'npm run dev:staging',
-    url: 'http://localhost:3000',
+    // Porta fixa 3001 só para este teste, sem mexer no script "dev:staging" (que outras
+    // partes do projeto continuam usando na 3000).
+    command: 'npx vite --port=3001 --host=0.0.0.0 --mode staging',
+    url: 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
     stdout: 'ignore',
     stderr: 'pipe',
