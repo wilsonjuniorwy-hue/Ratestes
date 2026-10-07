@@ -82,8 +82,20 @@ const activeClient = createClient(config.url, config.key, {
         'x-device-uuid': headers['x-device-uuid'] || 'undefined'
       });
       
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+      if (options?.signal) {
+        if (options.signal.aborted) {
+          controller.abort();
+        } else {
+          options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+        }
+      }
+
       try {
-        const response = await fetch(url, { ...options, headers });
+        const response = await fetch(url, { ...options, headers, signal: controller.signal });
+        clearTimeout(timeoutId);
         console.log(`[SUPABASE FETCH] URL: ${url} -> Status: ${response.status} ${response.statusText}`);
         
         if (response.status >= 400) {
@@ -94,7 +106,11 @@ const activeClient = createClient(config.url, config.key, {
         
         return response;
       } catch (err: any) {
+        clearTimeout(timeoutId);
         console.error(`[SUPABASE FETCH] URL: ${url} -> ERROR:`, err);
+        if (err?.name === 'AbortError') {
+          throw new Error('Tempo de conexão esgotado. Verifique a internet e tente novamente.');
+        }
         throw err;
       }
     }

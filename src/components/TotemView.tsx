@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   User, Shield, ArrowRight, ShieldAlert, KeyRound, 
   Layers, Package, ChevronRight, CheckCircle, Power, FileCheck2, AlertTriangle, AlertOctagon,
-  Search, X, Siren
+  Search, X, Siren, RefreshCw
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Usuario, Material, Cautela, CautelaItem, AuditoriaLog, SituacaoMilitar } from '../types';
@@ -319,6 +319,7 @@ export function TotemView({
   const [motivoEmergencialInput, setMotivoEmergencialInput] = React.useState('');
   const [isSubmittingCautela, setIsSubmittingCautela] = React.useState(false);
   const [isSlowSubmission, setIsSlowSubmission] = React.useState(false);
+  const [isLoggingIn, setIsLoggingIn] = React.useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [forcePermitirMaisItens, setForcePermitirMaisItens] = React.useState(false);
@@ -518,6 +519,7 @@ export function TotemView({
   const handlePolicialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setIsLoggingIn(true);
 
     const matriculaNorm = matriculaInput.trim().toUpperCase();
     const isOnline = window.navigator.onLine;
@@ -542,7 +544,16 @@ export function TotemView({
           .is('deletado_em', null)
           .single();
 
-        if (error || !data) {
+        if (error) {
+          if (error.code === 'PGRST116' || error.message?.includes('0 rows')) {
+            setAuthError('Matrícula não cadastrada no SGBD militar.');
+          } else {
+            setAuthError(error.message || 'Falha de conexão com o SGBD militar.');
+          }
+          return;
+        }
+
+        if (!data) {
           setAuthError('Matrícula não cadastrada no SGBD militar.');
           return;
         }
@@ -564,9 +575,11 @@ export function TotemView({
       setLoggedUser(user);
       setPolicialStep('aptidao');
       registrarLogAuditoria(user.matricula, 'login', `Militar logado via matrícula no autoatendimento. Status atual: ${user.situacao_cautela.toUpperCase()}.`);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Erro de login no Totem:', err);
-      setAuthError('Falha de conexão com o SGBD militar.');
+      setAuthError(err?.message || 'Falha de conexão com o SGBD militar.');
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -1025,10 +1038,24 @@ export function TotemView({
                   <button
                     type="submit"
                     id="btn-submit-login"
-                    className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold font-mono py-3.5 px-4 rounded-lg text-xs transition-all shadow-md flex items-center justify-center gap-2 uppercase tracking-wider cursor-pointer glow-blue"
+                    disabled={isLoggingIn}
+                    className={`w-full font-bold font-mono py-3.5 px-4 rounded-lg text-xs transition-all shadow-md flex items-center justify-center gap-2 uppercase tracking-wider ${
+                      isLoggingIn
+                        ? 'opacity-60 cursor-not-allowed bg-slate-700 text-slate-300'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer glow-blue'
+                    }`}
                   >
-                    <span>Identificar Militar</span>
-                    <ArrowRight className="h-4.5 w-4.5" />
+                    {isLoggingIn ? (
+                      <>
+                        <RefreshCw className="h-4.5 w-4.5 animate-spin" />
+                        <span>Buscando, aguarde...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Identificar Militar</span>
+                        <ArrowRight className="h-4.5 w-4.5" />
+                      </>
+                    )}
                   </button>
                 </form>
               </motion.div>
