@@ -14,3 +14,11 @@ coverage/
 *.key.pub
 
 test-results/
+
+# Documentos internos do Claude (contem dados reais)
+docs/claude/
+
+# Scripts soltos de depuracao contra o banco real (nao versionar)
+scratch/
+investigate_judivan_cautela.cjs
+trace_9mm_history.cjs
