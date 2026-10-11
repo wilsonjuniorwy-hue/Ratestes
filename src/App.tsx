@@ -412,6 +412,21 @@ export default function App() {
     return renderLockScreen();
   }
 
+  // Aviso da fila de envio (internet oscilando): travado (vermelho) > aguardando (amarelo) > normal (verde)
+  const filaItens: any[] = db.filaSincronizacao || [];
+  const filaTotal = filaItens.length;
+  const filaTravada = filaItens.filter(i => (i.tentativas || 0) >= 3).length;
+  const statusCor: 'verde' | 'amarelo' | 'vermelho' =
+    filaTravada > 0 ? 'vermelho'
+    : (filaTotal > 0 || db.isSyncing) ? 'amarelo'
+    : db.isOnline ? 'verde' : 'vermelho';
+  const statusTitulo = filaTravada > 0 ? 'Atenção' : (db.isOnline ? 'Paiol Principal' : 'Modo Contingência');
+  const statusTexto =
+    filaTravada > 0 ? `${filaTravada} lançamento(s) NÃO aceito(s) — chame o responsável`
+    : filaTotal > 0 ? (db.isOnline ? `Aguardando envio: ${filaTotal}` : `Sem internet — ${filaTotal} guardado(s)`)
+    : db.isSyncing ? 'Sincronizando...'
+    : db.isOnline ? 'Online & Seguro' : 'Offline (Local)';
+
   return (
     <div className="min-h-screen bg-slate-955 text-slate-100 font-sans flex flex-col overflow-x-hidden selection:bg-blue-600 selection:text-white" id="app-root">
       
@@ -588,13 +603,13 @@ export default function App() {
           <div className="h-10 w-[1px] bg-slate-800 hidden sm:block"></div>
           
           <div className="flex gap-2.5 items-center bg-slate-900/40 border border-slate-800/80 px-3.5 py-2 rounded-lg hidden sm:flex">
-            <div className={`w-2.5 h-2.5 rounded-full ${db.isOnline ? (db.isSyncing ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.6)]' : 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]') : 'bg-rose-500 shadow-[0_0_6px_rgba(239,68,68,0.6)]'} animate-pulse`}></div>
+            <div className={`w-2.5 h-2.5 rounded-full ${statusCor === 'verde' ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : statusCor === 'amarelo' ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.6)]' : 'bg-rose-500 shadow-[0_0_6px_rgba(239,68,68,0.6)]'} animate-pulse`}></div>
             <div className="flex flex-col">
               <span className="text-[8px] uppercase font-bold tracking-wider text-slate-400">
-                {db.isOnline ? 'Paiol Principal' : 'Modo Contingência'}
+                {statusTitulo}
               </span>
-              <span className={`text-[9px] font-mono font-bold uppercase ${db.isOnline ? (db.isSyncing ? 'text-amber-400' : 'text-emerald-400') : 'text-rose-500'}`}>
-                {db.isOnline ? (db.isSyncing ? 'Sincronizando...' : 'Online & Seguro') : 'Offline (Local)'}
+              <span className={`text-[9px] font-mono font-bold uppercase ${statusCor === 'verde' ? 'text-emerald-400' : statusCor === 'amarelo' ? 'text-amber-400' : 'text-rose-500'}`}>
+                {statusTexto}
               </span>
             </div>
           </div>

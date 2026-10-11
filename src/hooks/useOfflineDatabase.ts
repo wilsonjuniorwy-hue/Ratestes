@@ -665,6 +665,25 @@ export function useOfflineDatabase() {
     }
   };
 
+  const reiniciarTentativasFila = async (id: number) => {
+    if (!isDbReady) return;
+    if (!isTauri) {
+      const raw = localStorage.getItem('offline_fila_sincronizacao');
+      if (raw) {
+        const fila = JSON.parse(raw);
+        const novaFila = fila.map((item: any) => item.id === id ? { ...item, tentativas: 0, ultimo_erro: null } : item);
+        localStorage.setItem('offline_fila_sincronizacao', JSON.stringify(novaFila));
+      }
+      return;
+    }
+
+    try {
+      await dbInstance.execute('UPDATE fila_sincronizacao SET tentativas = 0, ultimo_erro = NULL WHERE id = ?', [id]);
+    } catch (err) {
+      console.error('SGBD Offline: Erro ao reiniciar tentativas da transação:', err);
+    }
+  };
+
   const removerTransacaoFila = async (id: number) => {
     if (!isDbReady) return;
     if (!isTauri) {
@@ -715,6 +734,7 @@ export function useOfflineDatabase() {
     enfileirarTransacaoOffline,
     obterFilaSincronizacao,
     incrementarTentativaFila,
+    reiniciarTentativasFila,
     removerTransacaoFila,
     limparFilaSincronizacao
   };

@@ -34,6 +34,7 @@ interface BancoDadosViewProps {
   editarPolicial?: (matricula: string, dadosAtualizados: Partial<Usuario>) => Promise<{ success: boolean }>;
   filaSincronizacao?: any[];
   removerItemFilaSincronizacao?: (id: number) => Promise<void>;
+  retentarItemFilaSincronizacao?: (id: number) => Promise<void>;
   forcarSincronizacao?: () => Promise<void>;
   limparFilaSincronizacao?: () => Promise<void>;
   syncQueueErrors?: Record<number, string>;
@@ -66,6 +67,7 @@ export function BancoDadosView({
   editarPolicial,
   filaSincronizacao = [],
   removerItemFilaSincronizacao,
+  retentarItemFilaSincronizacao,
   forcarSincronizacao,
   limparFilaSincronizacao,
   syncQueueErrors = {},
@@ -2857,6 +2859,17 @@ export function BancoDadosView({
                               <span className="break-all"><strong>Erro de SGBD:</strong> {errorMsg}</span>
                             </div>
                           )}
+
+                          {(errorMsg || (item.tentativas || 0) >= 3) && (
+                            <div className="text-[10px] font-sans text-amber-300 bg-amber-950/20 border border-amber-900/30 p-2 rounded-lg mt-1 leading-relaxed">
+                              <strong>O que fazer:</strong>{' '}
+                              {item.operacao.includes('CAUTELA')
+                                ? 'o banco recusou esta cautela. Confira se o material já está cautelado ou indisponível. Se o problema já foi corrigido, use "Tentar de novo". Se não, confira a arma fisicamente e só então descarte.'
+                                : item.operacao.includes('DEVOLUCAO')
+                                ? 'o banco recusou esta devolução. Confira a situação da cautela. Se o problema já foi corrigido, use "Tentar de novo". Se a devolução já consta no banco, pode descartar.'
+                                : 'o banco recusou este registro. Se o problema já foi corrigido, use "Tentar de novo"; se não, chame o responsável pelo sistema antes de descartar.'}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex gap-2 font-mono shrink-0 w-full sm:w-auto justify-end">
@@ -2867,9 +2880,24 @@ export function BancoDadosView({
                           >
                             <FileText className="h-3.5 w-3.5" />
                           </button>
+                          {retentarItemFilaSincronizacao && (errorMsg || (item.tentativas || 0) >= 3) && (
+                            <button
+                              onClick={async () => { await retentarItemFilaSincronizacao(item.id); }}
+                              disabled={!isOnline || isSyncing}
+                              className={`px-3 py-2 border rounded-lg text-[10px] font-bold uppercase transition-colors flex items-center gap-1.5 ${
+                                !isOnline || isSyncing
+                                  ? 'border-slate-850 bg-slate-950 text-slate-600 cursor-not-allowed opacity-40'
+                                  : 'border-blue-500/30 bg-blue-600/10 text-blue-400 hover:bg-blue-600/20 cursor-pointer'
+                              }`}
+                              title="Zera as tentativas deste item e envia de novo"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              <span>Tentar de novo</span>
+                            </button>
+                          )}
                           <button
                             onClick={async () => {
-                              if (window.confirm('Deseja realmente ignorar/descartar esta transação? Ela será removida da fila e NUNCA será sincronizada com o Supabase.')) {
+                              if (window.confirm('ATENÇÃO: ao descartar, esta transação sai da fila e NUNCA chegará ao banco de dados. Se for uma cautela, a arma/material pode ter saído da reserva SEM registro no sistema. Confira fisicamente antes. Deseja descartar mesmo assim?')) {
                                 if (removerItemFilaSincronizacao) {
                                   await removerItemFilaSincronizacao(item.id);
                                 }

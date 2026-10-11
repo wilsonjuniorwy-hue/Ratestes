@@ -68,10 +68,31 @@ async function fetchAllPaginated<T = any>(
   return allData;
 }
 
+// Distingue "a internet caiu" de "o banco recusou". Erro com código (Postgres/PostgREST,
+// ex.: 23505, P0001, PGRST301) é SEMPRE recusa do banco. Sem código e com cara de falha de
+// conexão é rede. Na dúvida, devolve false (trata como recusa e conta tentativa).
+export function ehErroDeRede(err: any): boolean {
+  if (!err) return false;
+  if (String(err.code ?? '').trim() !== '') return false;
+
+  const status = Number(err.status ?? err.statusCode ?? NaN);
+  if (status === 0 || status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 524)) {
+    return true;
+  }
+
+  const nome = String(err.name ?? '');
+  const msg = String(err.message ?? err);
+  if (/failed to fetch|fetch failed|networkerror|network request failed|net::err_|load failed|timed out|timeout/i.test(msg)) {
+    return true;
+  }
+  return (nome === 'TypeError' || nome === 'AbortError') && !err.details;
+}
+
 export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?: string | null, enabled: boolean = true) {
   const offlineDb = useOfflineDatabase();
   const [isOnline, setIsOnline] = useState(typeof window !== 'undefined' ? window.navigator.onLine : true);
   const isFetchingRef = useRef(false);
+  const isSyncingRef = useRef(false);
   const wasDisconnectedRef = useRef(false);
 
   const gerarProximoIdCautela = async (): Promise<string> => {
@@ -134,6 +155,18 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       return copy;
     });
     await carregarFilaSincronizacao();
+  };
+
+  // "Tentar de novo" num item travado: zera as tentativas dele e roda o ciclo da fila
+  const retentarItemFilaSincronizacao = async (id: number) => {
+    await offlineDb.reiniciarTentativasFila(id);
+    setSyncQueueErrors(prev => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    await carregarFilaSincronizacao();
+    await processarFilaRef.current();
   };
 
   const limparFilaSincronizacao = async () => {
@@ -1987,8 +2020,35 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         p_itens_devolvidos: itensDevolvidosPayload
       }).then(({ error: rpcErr }) => {
         if (rpcErr) {
-          console.error('🚨 [ALERTA DE MIGRAÇÃO DO BANCO] A procedure RPC fn_realizar_devolucao não está instalada no Supabase! Execute o script supabase/migration_rpc_functions.sql no SQL Editor. Motivo:', rpcErr.message);
-          
+          // Internet caiu no meio do envio: guarda na fila (igual ao modo offline) em vez de perder a baixa
+          if (ehErroDeRede(rpcErr)) {
+            console.warn('⚠️ Falha de rede ao enviar a devolução. Guardada na fila para envio automático:', rpcErr.message);
+            enfileirarEAtualizar('EFETIVAR_DEVOLUCAO', {
+              cautId,
+              idsMateriaisDevolvidos,
+              claimConditions,
+              observacoes,
+              prorrogar,
+              returnedQuantities,
+              consumedQuantities,
+              agora,
+              armeiroResponsavel,
+              novosCautelaItens,
+              todosDevolvidos,
+              policialResponsavel,
+              updatedCautela: updatedCautela!
+            });
+            salvarCacheLocalCompleto(
+              usuariosAtualizados,
+              materiaisAtualizados,
+              cautelasAtualizadas,
+              novosCautelaItens
+            );
+            return;
+          }
+
+          console.error('🚨 A fn_realizar_devolucao recusou ou falhou (usando atualização direta como contingência). Motivo:', rpcErr.message);
+
           idsMateriaisDevolvidos.forEach(idMat => {
             const matObj = materiaisAtualizados.find(m => m.id_material === idMat);
             if (matObj && !matObj.controle_quantidade) {
@@ -2581,8 +2641,9 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
   const [isSyncing, setIsSyncing] = useState(false);
 
   const processarFilaSincronizacao = async () => {
-    if (isSyncing || !offlineDb.isDbReady || !isOnline) return;
-    
+    if (isSyncing || isSyncingRef.current || !offlineDb.isDbReady || !isOnline) return;
+
+    isSyncingRef.current = true;
     setIsSyncing(true);
     console.log('SGBD Sync: Iniciando processamento da fila de sincronização...');
     
@@ -2595,7 +2656,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       }
       
       console.log(`SGBD Sync: Encontrados ${fila.length} itens para sincronizar.`);
-      
+
+      let sincronizados = 0;
       for (const item of fila) {
         if ((item.tentativas || 0) >= 3) {
           console.warn(`SGBD Sync: Item ${item.id} (${item.operacao}) excedeu o limite de 3 tentativas e foi pausado para revisão manual.`);
@@ -2743,7 +2805,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
           else if (item.operacao === 'SALVAR_OCORRENCIA') {
             const { novaOco } = payload;
             const { error: errOco } = await supabase.from('ocorrencias').insert(novaOco);
-            if (errOco) throw errOco;
+            // 23505 = o ID (gerado no app) já está no banco: o envio anterior chegou e só a resposta se perdeu
+            if (errOco && errOco.code !== '23505') throw errOco;
             success = true;
           }
           else if (item.operacao === 'CADASTRAR_SENHA') {
@@ -2777,12 +2840,14 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
           else if (item.operacao === 'SALVAR_LOG_AUDITORIA') {
             const { logToInsert } = payload;
             const { error: errLog } = await supabase.from('auditoria_logs').insert(logToInsert);
-            if (errLog) throw errLog;
+            // 23505 = o ID (gerado no app) já está no banco: o envio anterior chegou e só a resposta se perdeu
+            if (errLog && errLog.code !== '23505') throw errLog;
             success = true;
           }
           
           if (success) {
             console.log(`SGBD Sync: Item ${item.id} processado com sucesso via RPC/operações atômicas. Removendo da fila...`);
+            sincronizados++;
             await offlineDb.removerTransacaoFila(item.id);
             setSyncQueueErrors(prev => {
               const copy = { ...prev };
@@ -2791,6 +2856,12 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             });
           }
         } catch (opError: any) {
+          if (ehErroDeRede(opError)) {
+            // Queda de internet não é culpa do item: não gasta tentativa e para o ciclo,
+            // para manter a ordem (a devolução não pode chegar antes da cautela dela).
+            console.warn(`SGBD Sync: Falha de rede no item ${item.id}. Ciclo interrompido; nova tentativa automática em instantes.`);
+            break;
+          }
           const errMsg = opError?.message || String(opError);
           console.error(`SGBD Sync: Erro ao sincronizar item ${item.id} (incrementando contagem de erro):`, opError);
           await offlineDb.incrementarTentativaFila(item.id, errMsg);
@@ -2801,15 +2872,21 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         }
       }
       
-      console.log('SGBD Sync: Sincronização offline concluída, atualizando dados locais...');
+      console.log('SGBD Sync: Ciclo da fila concluído.');
       await carregarFilaSincronizacao();
-      fetchData(true);
+      // Só baixa os dados de novo se algo foi enviado; se a rede caiu sem nenhum envio, não adianta tentar
+      if (sincronizados > 0) fetchData(true);
     } catch (err) {
       console.error('SGBD Sync: Erro geral no sync worker:', err);
     } finally {
+      isSyncingRef.current = false;
       setIsSyncing(false);
     }
   };
+
+  // Sempre aponta para a versão mais recente da função (o temporizador abaixo não fica com dados velhos)
+  const processarFilaRef = useRef(processarFilaSincronizacao);
+  processarFilaRef.current = processarFilaSincronizacao;
 
   useEffect(() => {
     // Só envia a fila de pendências offline depois do login (C1)
@@ -2817,6 +2894,14 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       processarFilaSincronizacao();
     }
   }, [enabled, isOnline, offlineDb.isDbReady]);
+
+  // Com internet oscilando o Windows continua "online" e o evento de volta nunca dispara:
+  // enquanto houver item na fila, tenta de novo a cada 45 s (a trava isSyncingRef evita ciclos simultâneos).
+  useEffect(() => {
+    if (!enabled || !isOnline || !offlineDb.isDbReady || filaSincronizacao.length === 0) return;
+    const timer = setInterval(() => { processarFilaRef.current(); }, 45000);
+    return () => clearInterval(timer);
+  }, [enabled, isOnline, offlineDb.isDbReady, filaSincronizacao.length]);
 
   // ---- ISOLAMENTO DE DADOS MULTI-QUARTEL NO FRONTEND (DUPLA CAMADA) ----
   // Se o quartelId estiver ativo, limitamos os dados apenas ao quartel do armeiro/painel selecionado.
@@ -2935,6 +3020,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     isSyncing,
     filaSincronizacao,
     removerItemFilaSincronizacao,
+    retentarItemFilaSincronizacao,
     forcarSincronizacao: processarFilaSincronizacao,
     limparFilaSincronizacao,
     syncQueueErrors

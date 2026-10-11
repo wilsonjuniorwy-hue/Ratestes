@@ -576,6 +576,7 @@ export default function FlowSimulator({
             editarPolicial={db.editarPolicial}
             filaSincronizacao={db.filaSincronizacao}
             removerItemFilaSincronizacao={db.removerItemFilaSincronizacao}
+            retentarItemFilaSincronizacao={db.retentarItemFilaSincronizacao}
             forcarSincronizacao={db.forcarSincronizacao}
             limparFilaSincronizacao={db.limparFilaSincronizacao}
             syncQueueErrors={db.syncQueueErrors}
