@@ -242,6 +242,7 @@ export default function FlowSimulator({
   // Estados para Impressão de Relatórios
   const [printMode, setPrintMode] = useState<'cautelas' | 'logs' | 'ocorrencia' | 'relatorio' | null>(null);
   const [printLogDate, setPrintLogDate] = useState('');
+  const [printLogDateFim, setPrintLogDateFim] = useState('');
   const [selectedOcorrenciaPrint, setSelectedOcorrenciaPrint] = useState<OcorrenciaRelatorio | null>(null);
   const [printReportData, setPrintReportData] = useState<any>(null);
 
@@ -514,6 +515,8 @@ export default function FlowSimulator({
             handlePrintRelatorio={handlePrintRelatorio}
             printLogDate={printLogDate}
             setPrintLogDate={setPrintLogDate}
+            printLogDateFim={printLogDateFim}
+            setPrintLogDateFim={setPrintLogDateFim}
             activeArmeiroMatricula={activeArmeiroMatricula}
             authenticatedPerfil={authenticatedPerfil}
             excluirCautelaTotal={db.excluirCautelaTotal}
@@ -816,7 +819,9 @@ export default function FlowSimulator({
         <div id="print-area-logs">
           <h2>Trilha de Auditoria Forense - PMDF</h2>
           <div className="print-meta">
-            Gerado em: {new Date().toLocaleString()} | Filtro de Data: {printLogDate ? new Date(printLogDate + 'T00:00:00').toLocaleDateString() : 'Todos os registros'}
+            Gerado em: {new Date().toLocaleString()} | Período: {printLogDate || printLogDateFim
+              ? `${printLogDate ? new Date(printLogDate + 'T00:00:00').toLocaleDateString() : 'início'} a ${printLogDateFim ? new Date(printLogDateFim + 'T00:00:00').toLocaleDateString() : 'hoje'}`
+              : 'Todos os registros'}
           </div>
           <table>
             <thead>
@@ -831,10 +836,11 @@ export default function FlowSimulator({
             <tbody>
               {db.auditoriaLogs
                 .filter(log => {
-                  if (printLogDate) {
-                    const dateVal = new Date(log.data_hora).toISOString().split('T')[0];
-                    return dateVal === printLogDate;
-                  }
+                  // Data local (Brasília), não UTC, para um log da noite não cair no dia seguinte
+                  const d = new Date(log.data_hora);
+                  const dateVal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                  if (printLogDate && dateVal < printLogDate) return false;
+                  if (printLogDateFim && dateVal > printLogDateFim) return false;
                   return true;
                 })
                 .map(log => (

@@ -27,6 +27,8 @@ interface ArmeiroViewProps {
   handlePrintLogs: () => void;
   printLogDate: string;
   setPrintLogDate: (date: string) => void;
+  printLogDateFim: string;
+  setPrintLogDateFim: (date: string) => void;
   activeArmeiroMatricula?: string;
   authenticatedPerfil?: string;
   excluirCautelaTotal?: (idCautela: string) => Promise<{ success: boolean }>;
@@ -57,6 +59,8 @@ export function ArmeiroView({
   handlePrintLogs,
   printLogDate,
   setPrintLogDate,
+  printLogDateFim,
+  setPrintLogDateFim,
   activeArmeiroMatricula,
   authenticatedPerfil,
   excluirCautelaTotal,
@@ -1010,7 +1014,7 @@ export function ArmeiroView({
             
             <div className="flex flex-wrap items-center gap-3 no-print">
               <div className="flex flex-col text-right">
-                <span className="text-[8px] font-mono text-slate-500 uppercase font-black tracking-wider block mb-0.5">Data p/ Impressão:</span>
+                <span className="text-[8px] font-mono text-slate-500 uppercase font-black tracking-wider block mb-0.5">De (vazio = desde o início):</span>
                 <input
                   type="date"
                   value={printLogDate}
@@ -1018,11 +1022,36 @@ export function ArmeiroView({
                   className="bg-slate-955 border border-slate-800 rounded px-2.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
                 />
               </div>
-              
+
+              <div className="flex flex-col text-right">
+                <span className="text-[8px] font-mono text-slate-500 uppercase font-black tracking-wider block mb-0.5">Até (vazio = até hoje):</span>
+                <input
+                  type="date"
+                  value={printLogDateFim}
+                  onChange={(e) => setPrintLogDateFim(e.target.value)}
+                  className="bg-slate-955 border border-slate-800 rounded px-2.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+                />
+              </div>
+
+              {(printLogDate || printLogDateFim) && (
+                <button
+                  type="button"
+                  onClick={() => { setPrintLogDate(''); setPrintLogDateFim(''); }}
+                  className="text-[10px] font-mono text-slate-400 hover:text-slate-200 underline cursor-pointer"
+                >
+                  Limpar datas
+                </button>
+              )}
+
+              {printLogDate && printLogDateFim && printLogDateFim < printLogDate && (
+                <span className="text-[10px] font-mono text-amber-400">A data final é anterior à inicial.</span>
+              )}
+
               <button
                 type="button"
                 onClick={handlePrintLogs}
-                className="bg-blue-600 hover:bg-blue-500 text-white font-bold font-mono py-2 px-4 rounded-lg text-[10px] uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer glow-blue"
+                disabled={!!printLogDate && !!printLogDateFim && printLogDateFim < printLogDate}
+                className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold font-mono py-2 px-4 rounded-lg text-[10px] uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer glow-blue"
               >
                 <Printer className="h-3.5 w-3.5 text-white shrink-0" />
                 <span>Imprimir Logs</span>
