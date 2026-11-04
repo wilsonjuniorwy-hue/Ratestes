@@ -510,6 +510,8 @@ export default function FlowSimulator({
             auditoriaLogs={db.auditoriaLogs}
             cadastrarPolicial={db.cadastrarPolicial}
             processDevolucao={db.processDevolucao}
+            processTransferirCautela={db.processTransferirCautela}
+            isOnline={db.isOnline}
             handlePrintCautelas={handlePrintCautelas}
             handlePrintLogs={handlePrintLogs}
             handlePrintRelatorio={handlePrintRelatorio}
