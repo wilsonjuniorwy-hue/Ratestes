@@ -1721,8 +1721,85 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
   };
 
   // ---- EFETIVAR DEVOLUÇÃO ----
+  // ---- TRANSFERIR CAUTELA (X -> Y), sem dar baixa ----
+  // Precisa de internet: a troca de dono é feita no banco numa única operação (fn_transferir_cautela).
+  // Não há "plano B" de atualização direta: se o banco recusar, mostra o motivo real.
+  const processTransferirCautela = async (
+    cautId: string,
+    matriculaDestino: string,
+    semSenha: boolean = false,
+    motivo: string = ''
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isOnline) {
+      return { success: false, error: 'Sem internet. A transferência de cautela só pode ser feita com a internet funcionando.' };
+    }
+
+    const cautela = cautelas.find(c => c.id_cautela === cautId);
+    if (!cautela) return { success: false, error: 'Cautela não encontrada.' };
+
+    const armeiroResponsavel = activeArmeiroMatricula || 'SYS-AM';
+    const origem = cautela.matricula_policial;
+
+    const { data, error } = await supabase.rpc('fn_transferir_cautela', {
+      p_id_cautela: cautId,
+      p_matricula_destino: matriculaDestino,
+      p_sem_senha: semSenha,
+      p_motivo: motivo.trim() || null
+    });
+
+    if (error) {
+      console.error('🚨 fn_transferir_cautela recusou ou falhou:', error.message);
+      return { success: false, error: error.message };
+    }
+
+    const agoraIso = (data as any)?.data_transferencia || new Date().toISOString();
+    const novaPrevisao = (data as any)?.previsao_devolucao || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    const cautelasAtualizadas = cautelas.map(c => c.id_cautela !== cautId ? c : {
+      ...c,
+      matricula_policial: matriculaDestino,
+      transferida_de: origem,
+      data_transferencia: agoraIso,
+      status_cautela: 'prorrogada' as const,
+      prorrogada: true,
+      data_prorrogacao: agoraIso,
+      matricula_armeiro_prorrogacao: armeiroResponsavel,
+      previsao_devolucao: novaPrevisao,
+      is_emergencial: semSenha ? true : c.is_emergencial,
+      motivo_emergencial: semSenha ? (motivo.trim() || c.motivo_emergencial) : c.motivo_emergencial
+    });
+
+    const origemTemOutra = cautelasAtualizadas.some(c =>
+      c.id_cautela !== cautId &&
+      c.matricula_policial === origem &&
+      !['devolvida', 'cancelada', 'permanente'].includes(c.status_cautela)
+    );
+
+    const usuariosAtualizados = usuarios.map(u => {
+      if (u.matricula === matriculaDestino && u.situacao_cautela === 'apto') {
+        return { ...u, situacao_cautela: 'pendente_devolucao' as const };
+      }
+      if (u.matricula === origem && !origemTemOutra && u.situacao_cautela === 'pendente_devolucao') {
+        return { ...u, situacao_cautela: 'apto' as const };
+      }
+      return u;
+    });
+
+    setCautelas(cautelasAtualizadas);
+    setUsuarios(usuariosAtualizados);
+    salvarCacheLocalCompleto(usuariosAtualizados, materiais, cautelasAtualizadas, cautelaItens);
+
+    registrarLogAuditoria(
+      armeiroResponsavel,
+      'registro_cautela',
+      `Transferência de cautela ${cautId}: do militar ${origem} para ${matriculaDestino}. ${semSenha ? `SEM SENHA (emergencial)${motivo.trim() ? ` — Motivo: ${motivo.trim()}` : ''}.` : 'Confirmada com a senha do militar de destino.'} Prorrogada por +24h.`
+    );
+
+    return { success: true };
+  };
+
   const processDevolucao = (
-    cautId: string, 
+    cautId: string,
     idsMateriaisDevolvidos: string[], // Aceita tanto id_cautela_item quanto id_material legado
     claimConditions: Record<string, CondicaoUso>, 
     observacoes: string, 
@@ -2998,6 +3075,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     confirmarEntrada,
     processEfetivarCautela,
     processDevolucao,
+    processTransferirCautela,
     adicionarCategoria,
     alterarSenhaArmeiro,
     armasParticulares: armasParticularesExibidas,

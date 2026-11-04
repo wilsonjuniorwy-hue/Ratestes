@@ -1,11 +1,13 @@
 import React, { useState, useMemo, useDeferredValue } from 'react';
 import { 
   LayoutDashboard, UserPlus, ClipboardList, Search, History, FileCheck2, 
-  Clock, ShieldAlert, CheckCircle, Printer, X, Timer, Briefcase, ChevronDown, ChevronUp, ExternalLink, Siren
+  Clock, ShieldAlert, CheckCircle, Printer, X, Timer, Briefcase, ChevronDown, ChevronUp, ExternalLink, Siren, ArrowRightLeft
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Usuario, Material, Cautela, CautelaItem, AuditoriaLog, SituacaoMilitar, CondicaoUso } from '../types';
 import { POSTOS_GRADUACOES_EXTENSO } from '../utils/rankUtils';
+import { comparePassword } from '../utils/crypto';
+import { supabase } from '../supabaseClient';
 
 interface ArmeiroViewProps {
   usuarios: Usuario[];
@@ -23,6 +25,13 @@ interface ArmeiroViewProps {
     returnedQuantities?: Record<string, number>,
     consumedQuantities?: Record<string, number>
   ) => void;
+  processTransferirCautela?: (
+    cautId: string,
+    matriculaDestino: string,
+    semSenha?: boolean,
+    motivo?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  isOnline?: boolean;
   handlePrintCautelas: () => void;
   handlePrintLogs: () => void;
   printLogDate: string;
@@ -55,6 +64,8 @@ export function ArmeiroView({
   auditoriaLogs,
   cadastrarPolicial,
   processDevolucao,
+  processTransferirCautela,
+  isOnline = true,
   handlePrintCautelas,
   handlePrintLogs,
   printLogDate,
@@ -189,6 +200,105 @@ export function ArmeiroView({
       }
     } catch (err: any) {
       setCadastroUsuarioError(err.message || 'Erro ao realizar cadastro.');
+    }
+  };
+
+  // ---- TRANSFERIR CAUTELA (X -> Y) ----
+  const [transferCautelaId, setTransferCautelaId] = useState<string>('');
+  const [transferBusca, setTransferBusca] = useState('');
+  const [transferDestino, setTransferDestino] = useState<Usuario | null>(null);
+  const [transferSemSenha, setTransferSemSenha] = useState(false);
+  const [transferMotivo, setTransferMotivo] = useState('');
+  const [transferPin, setTransferPin] = useState('');
+  const [transferErro, setTransferErro] = useState('');
+  const [transferEnviando, setTransferEnviando] = useState(false);
+  const [transferSucesso, setTransferSucesso] = useState('');
+
+  const fecharTransferencia = () => {
+    setTransferCautelaId('');
+    setTransferBusca('');
+    setTransferDestino(null);
+    setTransferSemSenha(false);
+    setTransferMotivo('');
+    setTransferPin('');
+    setTransferErro('');
+    setTransferEnviando(false);
+  };
+
+  const cautelaEmTransferencia = cautelas.find(c => c.id_cautela === transferCautelaId);
+
+  const candidatosTransferencia = useMemo(() => {
+    const q = transferBusca.toLowerCase().trim();
+    if (!q || !cautelaEmTransferencia) return [];
+    return usuarios
+      .filter(u =>
+        u.perfil === 'policial' &&
+        u.matricula !== cautelaEmTransferencia.matricula_policial &&
+        (u.nome.toLowerCase().includes(q) ||
+          (u.nome_de_guerra || '').toLowerCase().includes(q) ||
+          u.matricula.toLowerCase().includes(q))
+      )
+      .slice(0, 6);
+  }, [transferBusca, usuarios, cautelaEmTransferencia]);
+
+  const handleConfirmarTransferencia = async () => {
+    if (!processTransferirCautela || !cautelaEmTransferencia || !transferDestino || transferEnviando) return;
+    setTransferErro('');
+
+    if (!isOnline) {
+      setTransferErro('Sem internet. A transferência só pode ser feita com a internet funcionando.');
+      return;
+    }
+    if (transferDestino.situacao_cautela === 'suspenso') {
+      setTransferErro('Este policial está suspenso e não pode receber cautela.');
+      return;
+    }
+
+    setTransferEnviando(true);
+    try {
+      if (!transferSemSenha) {
+        if (!transferPin) {
+          setTransferErro('O policial que vai receber precisa digitar o PIN dele.');
+          return;
+        }
+        // O app não guarda o PIN dos policiais na memória: busca só o do destino, na hora (como o totem faz no login)
+        const { data: fichaDestino, error: erroFicha } = await supabase
+          .from('usuarios')
+          .select('senha_hash')
+          .eq('matricula', transferDestino.matricula)
+          .is('deletado_em', null)
+          .single();
+        if (erroFicha || !fichaDestino) {
+          setTransferErro(`Não foi possível conferir o PIN: ${erroFicha?.message || 'ficha não encontrada.'}`);
+          return;
+        }
+        if (!fichaDestino.senha_hash) {
+          setTransferErro('Este policial ainda não criou o PIN. Use a opção "sem senha (emergencial)" ou peça para ele criar o PIN no totem.');
+          return;
+        }
+        const { matches } = await comparePassword(transferPin, fichaDestino.senha_hash);
+        if (!matches) {
+          setTransferErro('PIN incorreto.');
+          return;
+        }
+      }
+
+      const resultado = await processTransferirCautela(
+        cautelaEmTransferencia.id_cautela,
+        transferDestino.matricula,
+        transferSemSenha,
+        transferMotivo
+      );
+      if (!resultado.success) {
+        setTransferErro(resultado.error || 'Não foi possível transferir a cautela.');
+        return;
+      }
+      setTransferSucesso(`✔ Cautela ${cautelaEmTransferencia.id_cautela} transferida para ${transferDestino.posto_graduacao} ${transferDestino.nome_de_guerra || transferDestino.nome}.`);
+      fecharTransferencia();
+    } catch (err: any) {
+      setTransferErro(err?.message || 'Erro inesperado ao transferir a cautela.');
+    } finally {
+      setTransferEnviando(false);
     }
   };
 
@@ -365,6 +475,14 @@ export function ArmeiroView({
                 </span>
               </div>
               <div className="p-5 overflow-x-auto" id="dashboard-rtm-table-wrapper">
+                {transferSucesso && (
+                  <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-emerald-900/50 bg-emerald-950/30 px-4 py-2.5 text-xs font-mono font-bold text-emerald-400">
+                    <span>{transferSucesso}</span>
+                    <button onClick={() => setTransferSucesso('')} className="text-emerald-500 hover:text-emerald-300 cursor-pointer" aria-label="Fechar aviso">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
                 <table className="w-full text-left text-sm text-slate-200" id="dashboard-rtm-table">
                   <thead className="bg-[#0b1329]/75 border border-slate-850 text-slate-350 font-mono text-xs uppercase tracking-wider font-bold">
                     <tr>
@@ -387,7 +505,22 @@ export function ArmeiroView({
                       
                       return (
                         <tr key={caut.id_cautela} className="hover:bg-slate-900/25 transition-colors">
-                          <td className="p-4 font-mono font-black text-base text-blue-400">{caut.id_cautela}</td>
+                          <td className="p-4 align-top">
+                            <div className="flex flex-col gap-2 items-start">
+                              <span className="font-mono font-black text-base text-blue-400">{caut.id_cautela}</span>
+                              {processTransferirCautela && (
+                                <button
+                                  onClick={() => { setTransferSucesso(''); setTransferCautelaId(caut.id_cautela); }}
+                                  disabled={!isOnline}
+                                  title={isOnline ? 'Passar esta cautela para outro policial, sem dar baixa' : 'Sem internet: a transferência só funciona online'}
+                                  className="px-2.5 py-1.5 bg-slate-955 hover:bg-blue-950/30 border border-slate-800 hover:border-blue-700/60 text-[10px] font-mono text-blue-400 rounded-lg transition-colors font-bold uppercase cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <ArrowRightLeft className="h-3 w-3" />
+                                  Transferir
+                                </button>
+                              )}
+                            </div>
+                          </td>
                           <td className="p-4">
                             <div className="flex flex-col">
                               <span className="font-bold text-base text-slate-100">{policial?.posto_graduacao} {policial?.nome_de_guerra || policial?.nome}</span>
@@ -395,6 +528,12 @@ export function ArmeiroView({
                                 <span className="text-[10px] font-mono font-bold text-red-400 bg-red-955/80 border border-red-900/60 px-2 py-0.5 rounded uppercase mt-0.5 inline-flex items-center gap-1 w-fit" title={caut.motivo_emergencial ? `Motivo: ${caut.motivo_emergencial}` : 'Sem senha'}>
                                   <Siren className="h-3 w-3 text-red-400 animate-pulse shrink-0" />
                                   <span>EMERGENCIAL (SEM SENHA)</span>
+                                </span>
+                              )}
+                              {caut.transferida_de && (
+                                <span className="text-[10px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-900/60 px-2 py-0.5 rounded uppercase mt-0.5 inline-flex items-center gap-1 w-fit" title={caut.data_transferencia ? `Transferida em ${new Date(caut.data_transferencia).toLocaleString('pt-BR')}` : 'Cautela transferida'}>
+                                  <ArrowRightLeft className="h-3 w-3 shrink-0" />
+                                  <span>TRANSFERIDA DE {(() => { const o = usuarios.find(u => u.matricula === caut.transferida_de); return o ? `${o.posto_graduacao} ${o.nome_de_guerra || o.nome}` : caut.transferida_de; })()}</span>
                                 </span>
                               )}
                               <span className="text-xs text-slate-400 font-mono mt-0.5">RG: {caut.matricula_policial}</span>
@@ -711,6 +850,12 @@ export function ArmeiroView({
                                 <span className="text-[9px] font-mono font-bold text-red-400 bg-red-955/80 border border-red-900/60 px-1.5 py-0.5 rounded uppercase mt-0.5 inline-flex items-center gap-1 w-fit" title={c.motivo_emergencial ? `Motivo: ${c.motivo_emergencial}` : 'Sem senha'}>
                                   <Siren className="h-2.5 w-2.5 text-red-400 animate-pulse shrink-0" />
                                   <span>EMERGENCIAL</span>
+                                </span>
+                              )}
+                              {c.transferida_de && (
+                                <span className="text-[9px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-900/60 px-1.5 py-0.5 rounded uppercase mt-0.5 inline-flex items-center gap-1 w-fit">
+                                  <ArrowRightLeft className="h-2.5 w-2.5 shrink-0" />
+                                  <span>TRANSFERIDA DE {(() => { const o = usuarios.find(u => u.matricula === c.transferida_de); return o ? `${o.posto_graduacao} ${o.nome_de_guerra || o.nome}` : c.transferida_de; })()}</span>
                                 </span>
                               )}
                               <span className="text-[9px] text-slate-500 font-mono mt-0.5">
@@ -1422,6 +1567,11 @@ export function ArmeiroView({
                                 <span className="text-[9px] text-slate-500 font-mono block">CÓDIGO: {c.id_cautela}</span>
                                 <h4 className="text-xs font-black uppercase text-slate-205">{pm?.posto_graduacao} {pm?.nome_de_guerra || pm?.nome}</h4>
                                 <span className="text-[9px] text-slate-500 font-mono">Matrícula: {c.matricula_policial}</span>
+                                {c.transferida_de && (
+                                  <span className="text-[9px] font-mono font-bold text-cyan-300 block">
+                                    ⇄ TRANSFERIDA DE {(() => { const o = usuarios.find(u => u.matricula === c.transferida_de); return o ? `${o.posto_graduacao} ${o.nome_de_guerra || o.nome}` : c.transferida_de; })()}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
                                 {/* Badge de status — reage em tempo real ao checkbox de prorrogação */}
@@ -1749,6 +1899,127 @@ export function ArmeiroView({
           </div>
         )}
       </AnimatePresence>
+
+      {/* Modal de Transferência de Cautela */}
+      {cautelaEmTransferencia && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-955/80 backdrop-blur-md" id="modal-transfer-cautela-wrapper">
+          <div className="w-full max-w-lg bg-[#0b1329] border border-slate-800 rounded-2xl shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-black font-mono uppercase text-slate-100 flex items-center gap-2">
+                  <ArrowRightLeft className="h-4 w-4 text-blue-400" />
+                  Transferir cautela {cautelaEmTransferencia.id_cautela}
+                </h3>
+                {(() => {
+                  const o = usuarios.find(u => u.matricula === cautelaEmTransferencia.matricula_policial);
+                  return (
+                    <p className="text-xs text-slate-400 font-sans mt-1">
+                      De: <strong className="text-slate-200">{o?.posto_graduacao} {o?.nome_de_guerra || o?.nome || cautelaEmTransferencia.matricula_policial}</strong>. Todos os itens passam para o novo policial, sem dar baixa. O prazo será de mais 24h a partir de agora.
+                    </p>
+                  );
+                })()}
+              </div>
+              <button onClick={fecharTransferencia} className="text-slate-500 hover:text-slate-200 cursor-pointer" aria-label="Fechar">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {!transferDestino ? (
+              <div className="space-y-2">
+                <label className="text-[10px] font-mono font-bold uppercase text-slate-400">Quem vai receber (nome, nome de guerra ou matrícula)</label>
+                <input
+                  autoFocus
+                  value={transferBusca}
+                  onChange={(e) => setTransferBusca(e.target.value)}
+                  placeholder="Digite para buscar..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
+                />
+                <div className="space-y-1">
+                  {candidatosTransferencia.map(u => (
+                    <button
+                      key={u.matricula}
+                      onClick={() => { setTransferDestino(u); setTransferErro(''); setTransferPin(''); }}
+                      className="w-full text-left px-3 py-2 rounded-lg border border-slate-800 bg-slate-950/60 hover:border-blue-600/50 text-sm text-slate-200 cursor-pointer"
+                    >
+                      <span className="font-bold">{u.posto_graduacao} {u.nome_de_guerra || u.nome}</span>
+                      <span className="text-xs text-slate-500 font-mono ml-2">RG: {u.matricula}</span>
+                      {u.situacao_cautela === 'suspenso' && <span className="ml-2 text-[10px] font-mono text-red-400">SUSPENSO</span>}
+                      {u.situacao_cautela === 'restrito_servico' && <span className="ml-2 text-[10px] font-mono text-amber-400">RESTRITO</span>}
+                    </button>
+                  ))}
+                  {transferBusca.trim() && candidatosTransferencia.length === 0 && (
+                    <p className="text-xs text-slate-500 font-mono">Nenhum policial encontrado.</p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-900/50 bg-blue-950/20 px-3 py-2">
+                  <span className="text-sm text-slate-100">
+                    Para: <strong>{transferDestino.posto_graduacao} {transferDestino.nome_de_guerra || transferDestino.nome}</strong>
+                    <span className="text-xs text-slate-500 font-mono ml-2">RG: {transferDestino.matricula}</span>
+                  </span>
+                  <button onClick={() => { setTransferDestino(null); setTransferErro(''); }} className="text-[10px] font-mono text-blue-400 hover:text-blue-300 cursor-pointer uppercase">Trocar</button>
+                </div>
+
+                {!transferSemSenha && (
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-mono font-bold uppercase text-slate-400">PIN de {transferDestino.nome_de_guerra || transferDestino.nome} (quem recebe digita)</label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={transferPin}
+                      onChange={(e) => setTransferPin(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleConfirmarTransferencia(); }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 tracking-widest focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs font-mono text-red-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={transferSemSenha}
+                    onChange={(e) => { setTransferSemSenha(e.target.checked); setTransferErro(''); }}
+                  />
+                  <Siren className="h-3.5 w-3.5" />
+                  Transferir sem senha (emergencial)
+                </label>
+
+                {transferSemSenha && (
+                  <input
+                    value={transferMotivo}
+                    onChange={(e) => setTransferMotivo(e.target.value)}
+                    placeholder="Motivo (opcional)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-red-500"
+                  />
+                )}
+              </div>
+            )}
+
+            {!isOnline && (
+              <p className="text-xs font-mono text-amber-400">Sem internet: a transferência só pode ser feita online.</p>
+            )}
+            {transferErro && (
+              <p className="text-xs font-mono font-bold text-red-400 bg-red-950/30 border border-red-900/50 rounded-lg px-3 py-2">{transferErro}</p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={fecharTransferencia} className="px-4 py-2 text-xs font-mono font-bold uppercase text-slate-400 hover:text-slate-200 cursor-pointer">
+                Cancelar
+              </button>
+              <button
+                onClick={handleConfirmarTransferencia}
+                disabled={!transferDestino || transferEnviando || !isOnline}
+                className="px-4 py-2 text-xs font-mono font-bold uppercase rounded-lg bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {transferEnviando ? 'Transferindo...' : 'Confirmar transferência'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

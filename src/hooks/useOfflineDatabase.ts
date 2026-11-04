@@ -123,6 +123,8 @@ export function useOfflineDatabase() {
         try { await db.execute('ALTER TABLE cautelas ADD COLUMN prorrogada INTEGER DEFAULT 0;'); } catch (_) {}
         try { await db.execute('ALTER TABLE cautelas ADD COLUMN data_prorrogacao TEXT DEFAULT NULL;'); } catch (_) {}
         try { await db.execute('ALTER TABLE cautelas ADD COLUMN matricula_armeiro_prorrogacao TEXT DEFAULT NULL;'); } catch (_) {}
+        try { await db.execute('ALTER TABLE cautelas ADD COLUMN transferida_de TEXT DEFAULT NULL;'); } catch (_) {}
+        try { await db.execute('ALTER TABLE cautelas ADD COLUMN data_transferencia TEXT DEFAULT NULL;'); } catch (_) {}
 
         await db.execute(`
           CREATE TABLE IF NOT EXISTS cautelas (
@@ -141,7 +143,9 @@ export function useOfflineDatabase() {
             matricula_armeiro_prorrogacao TEXT,
             id_quartel TEXT,
             is_emergencial INTEGER DEFAULT 0,
-            motivo_emergencial TEXT
+            motivo_emergencial TEXT,
+            transferida_de TEXT,
+            data_transferencia TEXT
           );
         `);
 
@@ -317,8 +321,8 @@ export function useOfflineDatabase() {
       for (const c of cautelasList) {
         await dbInstance.execute(
           `INSERT OR REPLACE INTO cautelas 
-          (id_cautela, matricula_policial, matricula_armeiro_retirada, data_retirada, previsao_devolucao, status_cautela, observacoes_retirada, id_quartel) 
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id_cautela, matricula_policial, matricula_armeiro_retirada, data_retirada, previsao_devolucao, status_cautela, observacoes_retirada, id_quartel, transferida_de, data_transferencia)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             c.id_cautela !== undefined ? c.id_cautela : null,
             c.matricula_policial !== undefined ? c.matricula_policial : null,
@@ -327,7 +331,9 @@ export function useOfflineDatabase() {
             c.previsao_devolucao !== undefined && c.previsao_devolucao !== null ? c.previsao_devolucao : null,
             c.status_cautela !== undefined ? c.status_cautela : null,
             c.observacoes_retirada !== undefined && c.observacoes_retirada !== null ? c.observacoes_retirada : null,
-            c.id_quartel !== undefined && c.id_quartel !== null ? c.id_quartel : null
+            c.id_quartel !== undefined && c.id_quartel !== null ? c.id_quartel : null,
+            c.transferida_de || null,
+            c.data_transferencia || null
           ]
         );
       }
@@ -394,8 +400,8 @@ export function useOfflineDatabase() {
     try {
       await dbInstance.execute(
         `INSERT OR REPLACE INTO cautelas 
-        (id_cautela, matricula_policial, matricula_armeiro_retirada, data_retirada, previsao_devolucao, status_cautela, observacoes_retirada, id_quartel, is_emergencial, motivo_emergencial) 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id_cautela, matricula_policial, matricula_armeiro_retirada, data_retirada, previsao_devolucao, status_cautela, observacoes_retirada, id_quartel, is_emergencial, motivo_emergencial, transferida_de, data_transferencia)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           cautela.id_cautela || null,
           cautela.matricula_policial || null,
@@ -406,7 +412,9 @@ export function useOfflineDatabase() {
           cautela.observacoes_retirada || null,
           cautela.id_quartel || null,
           cautela.is_emergencial ? 1 : 0,
-          cautela.motivo_emergencial || null
+          cautela.motivo_emergencial || null,
+          cautela.transferida_de || null,
+          cautela.data_transferencia || null
         ]
       );
 

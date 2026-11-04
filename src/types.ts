@@ -90,6 +90,8 @@ export interface Cautela {
   matricula_armeiro_prorrogacao?: string; // Armeiro que autorizou a prorrogação
   is_emergencial?: boolean;
   motivo_emergencial?: string;
+  transferida_de?: string | null; // Matrícula do policial de quem a cautela foi transferida
+  data_transferencia?: string | null; // ISO DateTime da transferência
   id_quartel?: string;   // UUID do quartel
   pendente_envio?: boolean;
 }
