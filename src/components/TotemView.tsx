@@ -573,7 +573,8 @@ export function TotemView({
 
       // Sucesso no login (acesso direto, sem validação de senha neste momento)
       setLoggedUser(user);
-      setPolicialStep('aptidao');
+      // Apto vai direto para os materiais; qualquer outra situação para na tela de aptidão
+      setPolicialStep(user.situacao_cautela === 'apto' ? 'carrinho' : 'aptidao');
       registrarLogAuditoria(user.matricula, 'login', `Militar logado via matrícula no autoatendimento. Status atual: ${user.situacao_cautela.toUpperCase()}.`);
     } catch (err: any) {
       console.error('Erro de login no Totem:', err);
@@ -630,7 +631,7 @@ export function TotemView({
         
         // Login automático
         setLoggedUser(novoPolicial);
-        setPolicialStep('aptidao');
+        setPolicialStep(novoPolicial.situacao_cautela === 'apto' ? 'carrinho' : 'aptidao');
         registrarLogAuditoria(
           novoPolicial.matricula, 
           'login', 
@@ -1720,13 +1721,30 @@ export function TotemView({
                     <p className="text-xs text-slate-400 font-sans">Pesquise materiais e assine digitalmente nesta mesma tela.</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSearchModalOpen(false)}
-                  className="p-1.5 rounded-lg border border-slate-800 text-slate-450 hover:text-white hover:bg-slate-800/50 transition-colors cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-3">
+                  {loggedUser && (
+                    <div className="text-right font-mono">
+                      <p className="text-sm text-white font-black uppercase">{formatPostoGraduacaoSigla(loggedUser.posto_graduacao)} {loggedUser.nome_de_guerra || loggedUser.nome}</p>
+                      <p className="text-xs text-blue-400 font-bold">{loggedUser.matricula}</p>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-modal-logout"
+                    onClick={handleLogoutPolicial}
+                    disabled={isSubmittingCautela}
+                    className="px-3 py-1.5 rounded-lg border border-slate-800 text-[10px] font-mono font-bold uppercase text-slate-300 hover:text-red-400 hover:border-red-900/50 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Não sou eu / Sair
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsSearchModalOpen(false)}
+                    className="p-1.5 rounded-lg border border-slate-800 text-slate-450 hover:text-white hover:bg-slate-800/50 transition-colors cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Corpo */}
@@ -1739,6 +1757,7 @@ export function TotemView({
                     <input
                       type="text"
                       name="searchQuery"
+                      autoFocus
                       autoComplete="off"
                       placeholder="Pesquisar por nome do material (ex: Glock) ou código/serial (ex: TX-983829)..."
                       value={searchQuery}

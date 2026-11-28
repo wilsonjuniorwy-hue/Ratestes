@@ -108,15 +108,7 @@ test.describe('Fluxo Completo de Cautela e Administração', () => {
     // Clica para autenticar (somente matrícula agora)
     await page.locator('#btn-submit-login').click();
 
-    // Aguarda entrar na tela de aptidão / travas
-    await expect(page.locator('#policial-aptitude-step')).toBeVisible();
-
-    // Avança para escolha de materiais
-    const btnGoToSelectMaterials = page.locator('#btn-go-to-select-materials');
-    await expect(btnGoToSelectMaterials).toBeVisible();
-    await btnGoToSelectMaterials.click();
-
-    // Aguarda carregar a tela de dotações do totem
+    // Militar apto vai direto para a tela de dotações do totem
     await expect(page.locator('#policial-cart-step')).toBeVisible();
 
     // Adiciona um material disponível ao carrinho (primeiro botão "Selecionar" no modal de busca rápida que abriu automaticamente)

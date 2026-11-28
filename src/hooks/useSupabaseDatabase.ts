@@ -1313,16 +1313,21 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     const armeiroSvc = activeArmeiroMatricula || usuarios.find(u => u.perfil === 'armeiro_gestor')?.matricula || 'SYS-AM';
 
     if (existsIndex > -1) {
-      const newQty = (materiais[existsIndex].quantidade || 0) + (novoMaterial.quantidade || 0);
+      // Código retirado volta ao estoque só com a quantidade nova (a antiga já saiu da reserva)
+      const estavaRetirado = materiais[existsIndex].status_atual === 'retirado';
+      const newQty = (estavaRetirado ? 0 : materiais[existsIndex].quantidade || 0) + (novoMaterial.quantidade || 0);
+      const updateFields: Partial<Material> = estavaRetirado
+        ? { quantidade: newQty, status_atual: 'disponivel' }
+        : { quantidade: newQty };
       const novosMateriais = materiais.map((m, idx) => {
         if (idx === existsIndex) {
-          return { ...m, quantidade: newQty };
+          return { ...m, ...updateFields };
         }
         return m;
       });
       setMateriais(novosMateriais);
 
-      supabase.from('materiais').update({ quantidade: newQty }).eq('id_material', novoMaterial.id_material).then(({ error }) => {
+      supabase.from('materiais').update(updateFields).eq('id_material', novoMaterial.id_material).then(({ error }) => {
         if (error) console.error('Erro ao atualizar quantidade do material:', error);
       });
       

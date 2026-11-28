@@ -231,7 +231,8 @@ export function OcorrenciasView({
 
     const activeCautelas = cautelas.filter(c => !c.data_devolucao_efetiva);
 
-    materiais.forEach(m => {
+    // Material retirado saiu da reserva: não entra no total nem no "na reserva"
+    materiais.filter(m => m.status_atual !== 'retirado').forEach(m => {
       if (m.deletado_em) return;
 
       const catObj = categorias.find(c => c.id_categoria === m.id_categoria);
@@ -696,7 +697,7 @@ Riacho Fundo I - DF, ${dataMinusculo}.`;
 
     const activeCautelas = cautelas.filter(c => !c.data_devolucao_efetiva);
 
-    return materiais.map(m => {
+    return materiais.filter(m => m.status_atual !== 'retirado').map(m => {
       // Obter nome da categoria
       const cat = categorias.find(c => c.id_categoria === m.id_categoria);
       const catName = cat ? cat.nome : 'Sem Categoria';
@@ -932,7 +933,7 @@ Riacho Fundo I - DF, ${dataMinusculo}.`;
 
   const fechamentoBastoesInfo = useMemo(() => {
     const bastoesMateriais = materiais.filter(m => {
-      if (m.deletado_em) return false;
+      if (m.deletado_em || m.status_atual === 'retirado') return false;
       const catObj = categorias.find(c => c.id_categoria === m.id_categoria);
       const isBastaoModel = /^B\d+$/i.test(m.modelo.trim()) || /^BASTAO/i.test(m.modelo.trim()) || /^BASTÃO/i.test(m.modelo.trim());
       const isBastaoId = /^BASTAO/i.test(m.id_material.trim()) || /^BASTÃO/i.test(m.id_material.trim());

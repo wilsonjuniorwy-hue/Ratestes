@@ -435,12 +435,15 @@ export function BancoDadosView({
       modNorm = `Munição Calibre ${calNorm}`;
       fabNorm = 'CBC';
       specNorm = `Lote de munições calibre ${calNorm}.`;
+      isQty = true; // munição é sempre controlada por quantidade (Lote)
       const existingMat = materiais.find(m => m.id_material.trim().toUpperCase() === idNorm);
       if (existingMat) {
         const currentQty = existingMat.quantidade || 0;
         const targetQty = currentQty + newMaterialQuantidade;
         const confirmed = window.confirm(
-          `CONFIRMAÇÃO DE ACRÉSCIMO DE MUNIÇÃO EM LOTE:\n\nJá existe o lote de munição "${existingMat.modelo}" (Código: ${idNorm}) com ${currentQty} unidades em estoque.\n\nDeseja adicionar +${newMaterialQuantidade} unidades a esse total, atualizando o estoque para ${targetQty} unidades?`
+          existingMat.status_atual === 'retirado'
+            ? `REATIVAÇÃO DE LOTE RETIRADO:\n\nO lote de munição "${existingMat.modelo}" (Código: ${idNorm}) está RETIRADO do estoque.\n\nDeseja reativá-lo com ${newMaterialQuantidade} unidades? A quantidade antiga não será somada.`
+            : `CONFIRMAÇÃO DE ACRÉSCIMO DE MUNIÇÃO EM LOTE:\n\nJá existe o lote de munição "${existingMat.modelo}" (Código: ${idNorm}) com ${currentQty} unidades em estoque.\n\nDeseja adicionar +${newMaterialQuantidade} unidades a esse total, atualizando o estoque para ${targetQty} unidades?`
         );
         if (!confirmed) {
           return;
@@ -1521,7 +1524,7 @@ export function BancoDadosView({
                   <Search className="absolute left-3 top-3.5 h-3.5 w-3.5 text-slate-550" />
                 </div>
                 <div className="text-[10px] font-mono text-slate-455 uppercase font-bold tracking-wider">
-                  Itens Totais: <span className="text-white font-black">{materiais.length}</span>
+                  Itens Totais: <span className="text-white font-black">{materiais.filter(m => m.status_atual !== 'retirado').length}</span>
                 </div>
               </div>
 
