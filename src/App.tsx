@@ -14,6 +14,7 @@ import { Usuario, Quartel } from './types';
 import { formatPostoGraduacaoSigla } from './utils/rankUtils';
 import { supabase, configurarAssinaturaDispositivo, obterAmbienteAtual, alterarAmbiente } from './supabaseClient';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { BotaoAtualizarDados } from './components/BotaoAtualizarDados';
 import packageJson from '../package.json';
 
 export default function App() {
@@ -568,6 +569,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          <BotaoAtualizarDados isOnline={db.isOnline} atualizarDados={db.atualizarDados} />
 
           <div className="flex items-center gap-3 bg-slate-900/60 border border-slate-850 px-4 py-2 rounded-lg">
             <div className="flex flex-col items-end">

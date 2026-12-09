@@ -229,15 +229,21 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
   }, []);
 
   // ---- BUSCAR DADOS DO SUPABASE AO INICIAR ----
-  const fetchData = async (isSilent: boolean = false) => {
+  // semHistorico = não baixa logs de auditoria nem ocorrências (carga automática, para gastar menos dados)
+  const fetchData = async (
+    isSilent: boolean = false,
+    semHistorico: boolean = false
+  ): Promise<{ status: 'ok' | 'erro' | 'ocupado'; erro?: string }> => {
     if (isFetchingRef.current) {
       console.log('SGBD: fetchData ignorado pois outra busca já está em andamento (mutex).');
-      return;
+      return { status: 'ocupado' };
     }
     isFetchingRef.current = true;
     try {
-      if (!isSilent) setIsLoading(true);
-      setDbError(null);
+      if (!isSilent) {
+        setIsLoading(true);
+        setDbError(null);
+      }
 
       if (!isOnline) {
         console.log('SGBD Offline: Dispositivo offline. Carregando dados do SQLite local...');
@@ -249,7 +255,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         ]);
 
         // Saiu do sistema enquanto carregava: não mostra nada
-        if (!enabledRef.current) return;
+        if (!enabledRef.current) return { status: 'ok' };
         
         const mappedUsers = localUsers.map(u => ({ ...u, senha_hash: '' } as Usuario));
         setUsuarios(mappedUsers);
@@ -257,7 +263,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         setCautelas(localCautelas);
         setCautelaItens(localItems);
         if (!isSilent) setIsLoading(false);
-        return;
+        return { status: 'ok' };
       }
 
       console.log('SGBD: Iniciando busca de dados paralela paginada (fetchData)...');
@@ -317,7 +323,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             .order('id_cautela_item', { ascending: true })
             .range(from, to)
         ),
-        fetchAllPaginated<AuditoriaLog>((from, to) =>
+        semHistorico ? Promise.resolve(null) : fetchAllPaginated<AuditoriaLog>((from, to) =>
           supabase
             .from('auditoria_logs')
             .select('*')
@@ -325,7 +331,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             .order('id_log', { ascending: true })
             .range(from, to)
         ),
-        fetchAllPaginated<OcorrenciaRelatorio>((from, to) =>
+        semHistorico ? Promise.resolve(null) : fetchAllPaginated<OcorrenciaRelatorio>((from, to) =>
           supabase
             .from('ocorrencias')
             .select('*')
@@ -376,7 +382,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       console.log('SGBD: Todas as queries paralelas paginadas finalizadas com sucesso.');
 
       // Saiu do sistema enquanto carregava: não mostra nem grava nada
-      if (!enabledRef.current) return;
+      if (!enabledRef.current) return { status: 'ok' };
 
       let mappedUsers = (users || []).map(u => ({ ...u, senha_hash: '' } as Usuario));
       if (activeArmeiroMatricula && activeArmeiroMatricula.trim().toUpperCase() === 'ADMIN') {
@@ -523,8 +529,11 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       setCategorias(categories || []);
       setCautelas(rawCautelas);
       setCautelaItens(rawItens);
-      setAuditoriaLogs(logs || []);
-      setOcorrencias(ocos || []);
+      // Na carga sem histórico, mantém na tela os logs e ocorrências já carregados
+      if (!semHistorico) {
+        setAuditoriaLogs(logs || []);
+        setOcorrencias(ocos || []);
+      }
       setModelosArmas(models || []);
       setArmasParticulares(privateWeapons || []);
       setPendenciasServico(dbPendencias || []);
@@ -538,9 +547,14 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         offlineDb.salvarCautelasLocal(cautelasData || []);
         offlineDb.salvarCautelaItensLocal(items || []);
       }
+      setDbError(null);
+      return { status: 'ok' };
     } catch (error: any) {
       console.error('Erro ao buscar dados do Supabase:', error);
-      setDbError(error.message || 'Erro de conexão com o Supabase.');
+      const mensagem = error.message || 'Erro de conexão com o Supabase.';
+      // Falha em carga silenciosa não bloqueia a tela: os dados anteriores continuam valendo
+      if (!isSilent) setDbError(mensagem);
+      return { status: 'erro', erro: mensagem };
     } finally {
       if (!isSilent) setIsLoading(false);
       isFetchingRef.current = false;
@@ -647,11 +661,12 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         }
       });
 
-    // Rede de segurança: Heartbeat silencioso de baixa prioridade a cada 10 minutos
+    // Rede de segurança: Heartbeat silencioso a cada 60 minutos, sem logs nem ocorrências.
+    // Para ver na hora o que foi feito fora desta máquina existe o botão "Atualizar dados".
     const heartbeatInterval = setInterval(() => {
       console.log('SGBD Heartbeat: Verificação periódica de integridade em segundo plano (silenciosa)...');
-      fetchData(true);
-    }, 10 * 60 * 1000);
+      fetchData(true, true);
+    }, 60 * 60 * 1000);
 
     return () => {
       clearInterval(heartbeatInterval);
@@ -2722,7 +2737,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
 
   const [isSyncing, setIsSyncing] = useState(false);
 
-  const processarFilaSincronizacao = async () => {
+  const processarFilaSincronizacao = async (baixarDepois: boolean = true) => {
     if (isSyncing || isSyncingRef.current || !offlineDb.isDbReady || !isOnline) return;
 
     isSyncingRef.current = true;
@@ -2957,7 +2972,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       console.log('SGBD Sync: Ciclo da fila concluído.');
       await carregarFilaSincronizacao();
       // Só baixa os dados de novo se algo foi enviado; se a rede caiu sem nenhum envio, não adianta tentar
-      if (sincronizados > 0) fetchData(true);
+      if (sincronizados > 0 && baixarDepois) fetchData(true);
     } catch (err) {
       console.error('SGBD Sync: Erro geral no sync worker:', err);
     } finally {
@@ -2984,6 +2999,39 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     const timer = setInterval(() => { processarFilaRef.current(); }, 45000);
     return () => clearInterval(timer);
   }, [enabled, isOnline, offlineDb.isDbReady, filaSincronizacao.length]);
+
+  // ---- BOTÃO "ATUALIZAR DADOS" (carga completa pedida pelo usuário) ----
+  const atualizarDados = async (): Promise<{ success: boolean; error?: string }> => {
+    if (!isOnline) return { success: false, error: 'Sem internet.' };
+
+    try {
+      // Primeiro envia o que está na fila, para nenhum lançamento sumir da tela
+      if (offlineDb.isDbReady) {
+        await processarFilaRef.current(false);
+        const pendentes = await offlineDb.obterFilaSincronizacao();
+        await carregarFilaSincronizacao();
+        if (pendentes.length > 0) {
+          if (isSyncingRef.current) {
+            return { success: false, error: 'Um envio está em andamento. Aguarde alguns segundos e tente de novo.' };
+          }
+          if (pendentes.some((i: any) => (i.tentativas || 0) >= 3)) {
+            return { success: false, error: 'Há lançamento travado na fila de envio (veja a fila na tela do banco de dados). Dados não atualizados.' };
+          }
+          return { success: false, error: 'Há lançamentos aguardando envio. Dados não atualizados.' };
+        }
+      }
+
+      const resultado = await fetchData(true);
+      if (resultado.status === 'ocupado') {
+        return { success: false, error: 'Já há uma atualização em andamento. Aguarde.' };
+      }
+      if (resultado.status === 'erro') return { success: false, error: resultado.erro };
+      return { success: true };
+    } catch (err: any) {
+      console.error('Erro ao atualizar dados:', err);
+      return { success: false, error: err?.message || 'Falha ao atualizar.' };
+    }
+  };
 
   // ---- ISOLAMENTO DE DADOS MULTI-QUARTEL NO FRONTEND (DUPLA CAMADA) ----
   // Se o quartelId estiver ativo, limitamos os dados apenas ao quartel do armeiro/painel selecionado.
@@ -3104,7 +3152,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     filaSincronizacao,
     removerItemFilaSincronizacao,
     retentarItemFilaSincronizacao,
-    forcarSincronizacao: processarFilaSincronizacao,
+    forcarSincronizacao: () => processarFilaSincronizacao(),
+    atualizarDados,
     limparFilaSincronizacao,
     syncQueueErrors
   };
