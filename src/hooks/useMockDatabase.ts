@@ -198,9 +198,9 @@ export function useMockDatabase() {
   };
 
   // ---- ZERAR SENHA DE MILITAR ----
-  const zerarSenha = (matricula: string) => {
+  const zerarSenha = async (matricula: string) => {
     const user = usuarios.find(u => u.matricula === matricula);
-    if (!user) return;
+    if (!user) return { success: false, error: 'Militar não encontrado.' };
 
     const usuariosAtualizados = usuarios.map(u => {
       if (u.matricula === matricula) {
@@ -217,6 +217,7 @@ export function useMockDatabase() {
       'bloqueio_militar',
       `Senha do militar ${user.posto_graduacao} ${user.nome} (Matrícula: ${matricula}) foi zerada pelo armeiro para redefinição no Totem.`
     );
+    return { success: true };
   };
 
   // ---- ALTERAR SITUAÇÃO DO PORTE ----

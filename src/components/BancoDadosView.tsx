@@ -16,7 +16,7 @@ interface BancoDadosViewProps {
   adicionarCategoria: (novaCategoria: Categoria) => void;
   cautelas: Cautela[];
   cautelaItens: CautelaItem[];
-  zerarSenha: (matricula: string) => void;
+  zerarSenha: (matricula: string) => Promise<{ success: boolean; error?: string; aviso?: string }>;
   updatePorte: (matricula: string, novaSituacao: SituacaoMilitar) => void;
   adicionarMaterial: (novoMaterial: Material) => void;
   updateMaterialStatus: (id: string, novoStatus: StatusMaterial) => void;
@@ -339,13 +339,49 @@ export function BancoDadosView({
   };
 
   // ---- CONFIRMAR SENHA ZERADA ----
-  const handleZerarSenhaClick = (matricula: string) => {
+  // Ignora acentos, maiúsculas, pontuação e iniciais ("S. HIXEL" = "HIXEL")
+  const normalizarNome = (nome?: string) =>
+    (nome || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .split(/[^A-Z0-9]+/)
+      .filter(palavra => palavra.length > 2)
+      .join(' ');
+
+  const handleZerarSenhaClick = async (matricula: string) => {
     const user = usuarios.find(u => u.matricula === matricula);
     if (!user) return;
-    if (window.confirm(`Deseja realmente zerar a senha do militar ${user.posto_graduacao} ${user.nome}? Ele deverá cadastrar uma nova senha de 4 dígitos no próximo acesso ao Totem.`)) {
-      zerarSenha(matricula);
-      alert(`Senha do militar ${user.nome} redefinida com sucesso!`);
+
+    const nome = normalizarNome(user.nome);
+    const guerra = normalizarNome(user.nome_de_guerra);
+    const parecidas = usuarios.filter(u =>
+      u.matricula !== matricula && (
+        (!!nome && normalizarNome(u.nome) === nome) ||
+        (!!guerra && normalizarNome(u.nome_de_guerra) === guerra)
+      )
+    );
+    const avisoParecida = parecidas.length === 0 ? '' :
+      '\n\nATENÇÃO: existe outra ficha parecida:\n' +
+      parecidas.slice(0, 5).map(u => `- ${u.posto_graduacao} ${u.nome_de_guerra || u.nome}, matrícula ${u.matricula} (${(u.situacao_cautela || '').replace(/_/g, ' ')})`).join('\n') +
+      (parecidas.length > 5 ? `\n... e mais ${parecidas.length - 5}` : '') +
+      '\nConfira qual matrícula o militar usa no Totem.';
+
+    const pergunta =
+      `Deseja realmente zerar a senha deste militar?\n\n` +
+      `${user.posto_graduacao} ${user.nome}\n` +
+      `Nome de guerra: ${user.nome_de_guerra || '-'}\n` +
+      `MATRÍCULA: ${user.matricula}` +
+      avisoParecida +
+      `\n\nEle deverá cadastrar uma nova senha de 4 dígitos no próximo acesso ao Totem.`;
+    if (!window.confirm(pergunta)) return;
+
+    const resultado = await zerarSenha(matricula);
+    if (!resultado.success) {
+      alert(resultado.error);
+      return;
     }
+    alert(resultado.aviso || `Senha do militar ${user.nome} (matrícula ${matricula}) redefinida com sucesso!`);
   };
 
   // ---- EXCLUIR POLICIAL CLIQUE (ADMIN) ----

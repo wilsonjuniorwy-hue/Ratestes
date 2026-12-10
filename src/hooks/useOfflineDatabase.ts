@@ -198,7 +198,10 @@ export function useOfflineDatabase() {
 
   // ---- MÉTODOS DE ESCRITA / CACHE LOCAL ----
 
-  const salvarUsuariosLocal = async (usuariosList: Usuario[]) => {
+  // manterPin: informar quando a lista vem do servidor. Aí o servidor vale (PIN vazio apaga o daqui),
+  // menos para as matrículas informadas (PIN criado sem internet, ainda na fila).
+  // Sem manterPin (lista vinda da memória), o PIN guardado é sempre preservado.
+  const salvarUsuariosLocal = async (usuariosList: Usuario[], manterPin?: Set<string>) => {
     if (!isDbReady) return;
     if (!isTauri) {
       const prevRaw = localStorage.getItem('offline_cache_usuarios');
@@ -206,7 +209,7 @@ export function useOfflineDatabase() {
       const prevMap = new Map(prevList.map(u => [u.matricula, u.senha_hash]));
       const merged = usuariosList.map(u => ({
         ...u,
-        senha_hash: (u.senha_hash && u.senha_hash !== '') ? u.senha_hash : (prevMap.get(u.matricula) || '')
+        senha_hash: (u.senha_hash && u.senha_hash !== '') ? u.senha_hash : ((!manterPin || manterPin.has(u.matricula)) && prevMap.get(u.matricula)) || ''
       }));
       localStorage.setItem('offline_cache_usuarios', JSON.stringify(merged));
       return;
@@ -244,7 +247,8 @@ export function useOfflineDatabase() {
               data_ultimo_teste_psicologico = excluded.data_ultimo_teste_psicologico,
               senha_hash = CASE 
                 WHEN excluded.senha_hash IS NOT NULL AND excluded.senha_hash <> '' THEN excluded.senha_hash 
-                ELSE usuarios.senha_hash 
+                WHEN ? = 1 THEN usuarios.senha_hash 
+                ELSE '' 
               END,
               id_quartel = excluded.id_quartel,
               tentativas_login = excluded.tentativas_login,
@@ -262,7 +266,8 @@ export function useOfflineDatabase() {
               u.id_quartel !== undefined && u.id_quartel !== null ? u.id_quartel : null,
               u.tentativas_login !== undefined && u.tentativas_login !== null ? u.tentativas_login : 0,
               u.bloqueado_ate !== undefined && u.bloqueado_ate !== null ? u.bloqueado_ate : null,
-              u.assinatura_foto !== undefined && u.assinatura_foto !== null ? u.assinatura_foto : null
+              u.assinatura_foto !== undefined && u.assinatura_foto !== null ? u.assinatura_foto : null,
+              !manterPin || manterPin.has(u.matricula) ? 1 : 0
             ]
           );
         }
@@ -469,6 +474,24 @@ export function useOfflineDatabase() {
     } catch (err) {
       console.error('SGBD Offline: Erro ao atualizar usuário localmente:', err);
     }
+  };
+
+  // Apaga o PIN guardado neste computador de UMA matrícula (depois de zerar a senha no banco).
+  // salvarUsuariosLocal preserva o PIN antigo quando o servidor manda vazio, por isso é preciso limpar aqui.
+  const limparSenhaLocal = async (matricula: string) => {
+    if (!isTauri) {
+      const raw = localStorage.getItem('offline_cache_usuarios');
+      const lista: Usuario[] = raw ? JSON.parse(raw) : [];
+      localStorage.setItem('offline_cache_usuarios', JSON.stringify(
+        lista.map(u => (u.matricula === matricula ? { ...u, senha_hash: '', tentativas_login: 0, bloqueado_ate: null } : u))
+      ));
+      return;
+    }
+    if (!isDbReady) throw new Error('Banco local ainda não está pronto.');
+    await dbInstance.execute(
+      `UPDATE usuarios SET senha_hash = '', tentativas_login = 0, bloqueado_ate = NULL WHERE matricula = ?`,
+      [matricula]
+    );
   };
 
   const atualizarMaterialLocal = async (m: Material) => {
@@ -745,6 +768,7 @@ export function useOfflineDatabase() {
     salvarCautelaItensLocal,
     adicionarCautelaLocal,
     atualizarUsuarioLocal,
+    limparSenhaLocal,
     atualizarMaterialLocal,
     obterUsuariosLocal,
     obterMateriaisLocal,

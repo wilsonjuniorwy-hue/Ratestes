@@ -508,6 +508,8 @@ export default function FlowSimulator({
             cautelas={db.cautelas}
             cautelaItens={db.cautelaItens}
             auditoriaLogs={db.auditoriaLogs}
+            logsStatus={db.logsStatus}
+            recarregarLogs={db.recarregarLogs}
             cadastrarPolicial={db.cadastrarPolicial}
             processDevolucao={db.processDevolucao}
             processTransferirCautela={db.processTransferirCautela}

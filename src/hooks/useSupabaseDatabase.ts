@@ -123,6 +123,14 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
   const [cautelas, setCautelas] = useState<Cautela[]>([]);
   const [cautelaItens, setCautelaItens] = useState<CautelaItem[]>([]);
   const [auditoriaLogs, setAuditoriaLogs] = useState<AuditoriaLog[]>([]);
+  // Os logs são a maior tabela: são baixados à parte, depois que a tela já abriu
+  const [logsStatus, setLogsStatus] = useState<'carregando' | 'pronto' | 'erro' | 'sem_internet'>('carregando');
+  const logsSessaoRef = useRef(0); // muda a cada logout, para descartar carga de sessão antiga
+  const logsEmAndamentoRef = useRef<Promise<boolean> | null>(null); // trava
+  const ultimaCargaLogsRef = useRef<Promise<boolean> | null>(null); // para o botão "Atualizar dados" esperar
+  const logsRodarDeNovoRef = useRef(false);
+  const logsCompletosRef = useRef(false); // o histórico já chegou inteiro nesta sessão
+  const logsDaSessaoRef = useRef(new Set<string>()); // criados aqui e ainda não vistos no servidor
   const [ocorrencias, setOcorrencias] = useState<OcorrenciaRelatorio[]>([]);
   const [modelosArmas, setModelosArmas] = useState<Array<{ modelo: string; calibre: string }>>([]);
   const [armasParticulares, setArmasParticulares] = useState<ArmaParticular[]>([]);
@@ -199,6 +207,13 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     setCautelas([]);
     setCautelaItens([]);
     setAuditoriaLogs([]);
+    logsSessaoRef.current++;
+    logsEmAndamentoRef.current = null;
+    ultimaCargaLogsRef.current = null;
+    logsRodarDeNovoRef.current = false;
+    logsCompletosRef.current = false;
+    logsDaSessaoRef.current.clear();
+    setLogsStatus('carregando');
     setOcorrencias([]);
     setModelosArmas([]);
     setArmasParticulares([]);
@@ -228,11 +243,84 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     };
   }, []);
 
+  // ---- CARGA DOS LOGS DE AUDITORIA (em segundo plano) ----
+  // A lista do servidor vale; da memória só ficam os logs criados aqui que ele ainda não devolveu.
+  // Assim, log apagado no banco também some da tela e da impressão.
+  const carregarLogs = (): Promise<boolean> => {
+    if (logsEmAndamentoRef.current) {
+      logsRodarDeNovoRef.current = true;
+      return logsEmAndamentoRef.current;
+    }
+    const sessao = logsSessaoRef.current;
+
+    const executar = async (): Promise<boolean> => {
+      let ok = false;
+      do {
+        logsRodarDeNovoRef.current = false;
+        setLogsStatus(prev => (prev === 'pronto' ? 'pronto' : 'carregando'));
+        try {
+          const logs = await fetchAllPaginated<AuditoriaLog>((from, to) =>
+            supabase
+              .from('auditoria_logs')
+              .select('*')
+              .order('data_hora', { ascending: false })
+              .order('id_log', { ascending: true })
+              .range(from, to)
+          );
+          if (sessao !== logsSessaoRef.current || !enabledRef.current) break;
+
+          const doServidor = logs || [];
+          const idsServidor = new Set(doServidor.map(l => l.id_log));
+          const daSessao = logsDaSessaoRef.current;
+          idsServidor.forEach(id => daSessao.delete(id));
+          setAuditoriaLogs(prev => {
+            const soAqui = prev.filter(l => daSessao.has(l.id_log) && !idsServidor.has(l.id_log));
+            if (soAqui.length === 0) return doServidor;
+            return [...soAqui, ...doServidor].sort(
+              (a, b) => new Date(b.data_hora).getTime() - new Date(a.data_hora).getTime()
+            );
+          });
+          setLogsStatus('pronto');
+          logsCompletosRef.current = true;
+          ok = true;
+        } catch (error) {
+          if (sessao !== logsSessaoRef.current) break;
+          console.error('Erro ao buscar os logs de auditoria:', error);
+          setLogsStatus(navigator.onLine ? 'erro' : 'sem_internet');
+          logsCompletosRef.current = false;
+          ok = false;
+        }
+      } while (logsRodarDeNovoRef.current && sessao === logsSessaoRef.current);
+
+      if (sessao === logsSessaoRef.current) logsEmAndamentoRef.current = null;
+      return ok;
+    };
+
+    const carga = executar();
+    logsEmAndamentoRef.current = carga;
+    ultimaCargaLogsRef.current = carga;
+    return carga;
+  };
+
+  // Matrículas com PIN criado sem internet e ainda não enviado
+  const matriculasComPinNaFila = async (): Promise<Set<string>> => {
+    const matriculas = new Set<string>();
+    for (const item of await offlineDb.obterFilaSincronizacao()) {
+      if (item.operacao !== 'CADASTRAR_SENHA' && item.operacao !== 'CADASTRAR_POLICIAL') continue;
+      const p = JSON.parse(item.payload);
+      const matricula = p.matricula || p.userToInsert?.matricula;
+      if (matricula) matriculas.add(matricula);
+    }
+    return matriculas;
+  };
+
   // ---- BUSCAR DADOS DO SUPABASE AO INICIAR ----
   // semHistorico = não baixa logs de auditoria nem ocorrências (carga automática, para gastar menos dados)
   const fetchData = async (
     isSilent: boolean = false,
-    semHistorico: boolean = false
+    semHistorico: boolean = false,
+    // semLogs: volta da internet e envio da fila não baixam de novo o histórico que já está completo
+    semLogs: boolean = false
   ): Promise<{ status: 'ok' | 'erro' | 'ocupado'; erro?: string }> => {
     if (isFetchingRef.current) {
       console.log('SGBD: fetchData ignorado pois outra busca já está em andamento (mutex).');
@@ -262,11 +350,15 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         setMateriais(localMaterials);
         setCautelas(localCautelas);
         setCautelaItens(localItems);
+        setLogsStatus(prev => (prev === 'pronto' ? 'pronto' : 'sem_internet'));
         if (!isSilent) setIsLoading(false);
         return { status: 'ok' };
       }
 
       console.log('SGBD: Iniciando busca de dados paralela paginada (fetchData)...');
+
+      // Lida antes de baixar: a fila pode ser enviada enquanto a carga ainda roda
+      const pinNaFilaAntes = await matriculasComPinNaFila();
 
       const [
         users,
@@ -274,7 +366,6 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         categories,
         cautelasData,
         items,
-        logs,
         ocos,
         models,
         privateWeapons,
@@ -321,14 +412,6 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             .select('*')
             .is('deletado_em', null)
             .order('id_cautela_item', { ascending: true })
-            .range(from, to)
-        ),
-        semHistorico ? Promise.resolve(null) : fetchAllPaginated<AuditoriaLog>((from, to) =>
-          supabase
-            .from('auditoria_logs')
-            .select('*')
-            .order('data_hora', { ascending: false })
-            .order('id_log', { ascending: true })
             .range(from, to)
         ),
         semHistorico ? Promise.resolve(null) : fetchAllPaginated<OcorrenciaRelatorio>((from, to) =>
@@ -531,9 +614,11 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       setCautelaItens(rawItens);
       // Na carga sem histórico, mantém na tela os logs e ocorrências já carregados
       if (!semHistorico) {
-        setAuditoriaLogs(logs || []);
         setOcorrencias(ocos || []);
       }
+      // Sem await: a tela libera sem esperar o histórico.
+      // Sem pedido explícito, só baixa os logs se eles ainda não estão completos nem a caminho.
+      if ((!semHistorico && !semLogs) || (!logsCompletosRef.current && !logsEmAndamentoRef.current)) carregarLogs();
       setModelosArmas(models || []);
       setArmasParticulares(privateWeapons || []);
       setPendenciasServico(dbPendencias || []);
@@ -542,7 +627,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       // Salvar no cache offline local
       if (offlineDb.isDbReady) {
         console.log('SGBD Offline: Atualizando cache local SQLite com novos dados online...');
-        offlineDb.salvarUsuariosLocal(users || []);
+        const pinNaFila = new Set([...pinNaFilaAntes, ...(await matriculasComPinNaFila())]);
+        offlineDb.salvarUsuariosLocal(users || [], pinNaFila);
         offlineDb.salvarMateriaisLocal(materials || []);
         offlineDb.salvarCautelasLocal(cautelasData || []);
         offlineDb.salvarCautelaItensLocal(items || []);
@@ -554,6 +640,10 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       const mensagem = error.message || 'Erro de conexão com o Supabase.';
       // Falha em carga silenciosa não bloqueia a tela: os dados anteriores continuam valendo
       if (!isSilent) setDbError(mensagem);
+      // Se os logs nem começaram a vir, não deixa a tela deles em "Carregando" para sempre
+      if (!semHistorico && !logsEmAndamentoRef.current) {
+        setLogsStatus(prev => (prev === 'pronto' ? prev : navigator.onLine ? 'erro' : 'sem_internet'));
+      }
       return { status: 'erro', erro: mensagem };
     } finally {
       if (!isSilent) setIsLoading(false);
@@ -564,7 +654,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
 
   useEffect(() => {
     if (!enabled) return;
-    fetchData(); // Carga inicial do sistema com spinner de carregamento
+    // Carga com spinner. Na primeira vez traz os logs; ao voltar a internet, não os baixa de novo.
+    fetchData(false, false, true);
 
     // Inscreve nos eventos em tempo real do Supabase com atualização delta granular (sem re-baixar 11 tabelas)
     const channel = supabase
@@ -628,6 +719,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             }
           } else if (table === 'auditoria_logs' && newRecord) {
             if (eventType === 'INSERT') {
+              if (logsEmAndamentoRef.current) logsDaSessaoRef.current.add(newRecord.id_log);
               setAuditoriaLogs(prev => {
                 if (prev.some(l => l.id_log === newRecord.id_log)) return prev;
                 return [newRecord, ...prev];
@@ -653,7 +745,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         if (status === 'SUBSCRIBED') {
           if (wasDisconnectedRef.current) {
             console.log('SGBD Realtime: Conexão restabelecida! Executando alinhamento silencioso em background...');
-            fetchData(true);
+            fetchData(true, false, true);
             wasDisconnectedRef.current = false;
           }
         } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -674,6 +766,10 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     };
   }, [enabled, activeArmeiroMatricula, quartelId, isOnline, offlineDb.isDbReady]);
 
+  useEffect(() => {
+    if (enabled && isOnline && logsStatus === 'sem_internet') carregarLogs();
+  }, [enabled, isOnline, logsStatus]);
+
   // ---- TRIGGERS DE LOG DE AUDITORIA ----
   const registrarLogAuditoria = (executor: string, tipo: AuditoriaLog['tipo_evento'], detalhes: string, overrideQuartelId?: string | null) => {
     const targetQuartelId = overrideQuartelId !== undefined ? overrideQuartelId : (quartelId || null);
@@ -687,6 +783,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     };
 
     // Update local state instantly
+    logsDaSessaoRef.current.add(novoLog.id_log);
     setAuditoriaLogs(prev => [novoLog, ...prev]);
 
     // Montar o objeto de insert incluindo id_quartel se disponível
@@ -701,6 +798,18 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         if (error) console.error('Erro ao sincronizar auditoria_logs:', error);
       });
     }
+  };
+
+  // Depois de reset ou restauração, a lista antiga de logs não vale mais
+  const esvaziarLogs = () => {
+    logsSessaoRef.current++;
+    logsEmAndamentoRef.current = null;
+    logsRodarDeNovoRef.current = false;
+    logsDaSessaoRef.current.clear();
+    ultimaCargaLogsRef.current = null;
+    logsCompletosRef.current = false;
+    setAuditoriaLogs([]);
+    setLogsStatus('carregando');
   };
 
   // ---- RESETAR BANCO DE DADOS PARA ESTADO INICIAL ----
@@ -775,6 +884,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       }
 
       console.log('SGBD: Reset de banco de dados efetuado com sucesso!');
+      esvaziarLogs();
       await fetchData();
     } catch (error: any) {
       console.error('Falha crítica no reset de banco de dados do Supabase:', error);
@@ -886,6 +996,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       }
 
       // Re-fetch clean data to synchronize local state
+      esvaziarLogs();
       await fetchData();
 
       registrarLogAuditoria(
@@ -1271,22 +1382,34 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
   };
 
   // ---- ZERAR SENHA DE MILITAR ----
-  const zerarSenha = (matricula: string) => {
+  // Só informa sucesso depois que o banco devolve a ficha alterada.
+  const zerarSenha = async (matricula: string): Promise<{ success: boolean; error?: string; aviso?: string }> => {
     const user = usuarios.find(u => u.matricula === matricula);
-    if (!user) return;
+    if (!user) return { success: false, error: 'Militar não encontrado.' };
+    if (!isOnline) {
+      return { success: false, error: 'Sem internet: a senha NÃO foi zerada. Tente quando a conexão voltar.' };
+    }
+    if (isSyncingRef.current) {
+      return { success: false, error: 'Um envio está em andamento: a senha NÃO foi zerada. Aguarde alguns segundos e tente de novo.' };
+    }
 
-    const usuariosAtualizados = usuarios.map(u => {
-      if (u.matricula === matricula) {
-        return { ...u, senha_hash: '', tentativas_login: 0, bloqueado_ate: null };
-      }
-      return u;
-    });
+    const { data, error } = await supabase
+      .from('usuarios')
+      .update({ senha_hash: '', tentativas_login: 0, bloqueado_ate: null })
+      .eq('matricula', matricula)
+      .select('matricula');
 
-    setUsuarios(usuariosAtualizados);
+    if (error) {
+      console.error('Erro ao zerar senha:', error);
+      return { success: false, error: `Não foi possível confirmar a alteração: ${error.message}` };
+    }
+    if (!data || data.length === 0) {
+      return { success: false, error: 'O banco não alterou a ficha (sem permissão, sessão vencida ou militar sem quartel / de outro quartel). Saia, entre de novo e repita.' };
+    }
 
-    supabase.from('usuarios').update({ senha_hash: '', tentativas_login: 0, bloqueado_ate: null }).eq('matricula', matricula).then(({ error }) => {
-      if (error) console.error('Erro ao zerar senha:', error);
-    });
+    setUsuarios(prev => prev.map(u =>
+      u.matricula === matricula ? { ...u, senha_hash: '', tentativas_login: 0, bloqueado_ate: null } : u
+    ));
 
     const armeiroSvc = activeArmeiroMatricula || usuarios.find(u => u.perfil === 'armeiro_gestor')?.matricula || 'SYS-AM';
     registrarLogAuditoria(
@@ -1294,6 +1417,21 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       'bloqueio_militar',
       `Senha do militar ${user.posto_graduacao} ${user.nome} (Matrícula: ${matricula}) foi zerada pelo armeiro para redefinição no Totem.`
     );
+
+    try {
+      // Um PIN antigo ainda na fila desfaria a zeragem ao ser enviado
+      for (const item of await offlineDb.obterFilaSincronizacao()) {
+        if (item.operacao === 'CADASTRAR_SENHA' && JSON.parse(item.payload).matricula === matricula) {
+          await offlineDb.removerTransacaoFila(item.id);
+        }
+      }
+      await carregarFilaSincronizacao();
+      await offlineDb.limparSenhaLocal(matricula);
+    } catch (err) {
+      console.error('Erro ao apagar o PIN guardado neste computador:', err);
+      return { success: true, aviso: 'A senha foi zerada no banco, mas o PIN guardado neste computador não foi apagado: sem internet, o PIN antigo ainda pode ser aceito.' };
+    }
+    return { success: true };
   };
 
   // ---- ALTERAR SITUAÇÃO DO PORTE ----
@@ -2497,6 +2635,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       if (errLogs) {
         console.warn('Aviso ao remover logs de auditoria:', errLogs);
       }
+      if (!errLogs) setAuditoriaLogs(prev => prev.filter(l => l.matricula_executor !== matricula));
 
       // 3. Deletar o usuário de usuários (Soft Delete preservando integridade referencial)
       const { error: errUser } = await supabase
@@ -2939,6 +3078,12 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
             const { error: errLog } = await supabase.from('auditoria_logs').insert(logToInsert);
             // 23505 = o ID (gerado no app) já está no banco: o envio anterior chegou e só a resposta se perdeu
             if (errLog && errLog.code !== '23505') throw errLog;
+            if (enabledRef.current) {
+              logsDaSessaoRef.current.add(logToInsert.id_log);
+              setAuditoriaLogs(prev => prev.some(l => l.id_log === logToInsert.id_log)
+                ? prev
+                : [logToInsert, ...prev].sort((a, b) => new Date(b.data_hora).getTime() - new Date(a.data_hora).getTime()));
+            }
             success = true;
           }
           
@@ -2972,7 +3117,7 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
       console.log('SGBD Sync: Ciclo da fila concluído.');
       await carregarFilaSincronizacao();
       // Só baixa os dados de novo se algo foi enviado; se a rede caiu sem nenhum envio, não adianta tentar
-      if (sincronizados > 0 && baixarDepois) fetchData(true);
+      if (sincronizados > 0 && baixarDepois) fetchData(true, false, true);
     } catch (err) {
       console.error('SGBD Sync: Erro geral no sync worker:', err);
     } finally {
@@ -3026,6 +3171,10 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
         return { success: false, error: 'Já há uma atualização em andamento. Aguarde.' };
       }
       if (resultado.status === 'erro') return { success: false, error: resultado.erro };
+      // Só mostra "Atualizado às" depois que o histórico também chegou
+      if (ultimaCargaLogsRef.current && !(await ultimaCargaLogsRef.current)) {
+        return { success: false, error: 'Dados atualizados, mas o histórico de logs falhou. Tente de novo.' };
+      }
       return { success: true };
     } catch (err: any) {
       console.error('Erro ao atualizar dados:', err);
@@ -3103,6 +3252,8 @@ export function useSupabaseDatabase(activeArmeiroMatricula?: string, quartelId?:
     setCautelaItens,
     auditoriaLogs: auditoriaLogsExibidos,
     setAuditoriaLogs,
+    logsStatus,
+    recarregarLogs: carregarLogs,
     ocorrencias: ocorrenciasExibidas,
     setOcorrencias,
     modelosArmas,

@@ -2,6 +2,7 @@ use std::process::Command;
 use sha2::{Sha256, Digest};
 use std::fs;
 use rfd::FileDialog;
+use tauri::Manager;
 
 fn get_motherboard_uuid() -> String {
     let output = Command::new("cmd")
@@ -59,6 +60,8 @@ fn obter_assinatura_fisica() -> String {
 
 #[tauri::command]
 fn reiniciar_aplicacao(app_handle: tauri::AppHandle) {
+    // Solta a trava de janela única antes, senão a cópia nova pode se fechar sozinha
+    tauri_plugin_single_instance::destroy(&app_handle);
     app_handle.restart();
 }
 
@@ -100,6 +103,15 @@ fn abrir_arquivo_backup() -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    // Uma janela só: abrir o programa de novo apenas traz a janela existente para a frente.
+    // Precisa ser o primeiro plugin registrado.
+    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+      if let Some(janela) = app.get_webview_window("main") {
+        let _ = janela.unminimize();
+        let _ = janela.show();
+        let _ = janela.set_focus();
+      }
+    }))
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_sql::Builder::default().build())
     .plugin(

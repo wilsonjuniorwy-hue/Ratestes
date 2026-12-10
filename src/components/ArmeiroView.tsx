@@ -15,6 +15,8 @@ interface ArmeiroViewProps {
   cautelas: Cautela[];
   cautelaItens: CautelaItem[];
   auditoriaLogs: AuditoriaLog[];
+  logsStatus: 'carregando' | 'pronto' | 'erro' | 'sem_internet';
+  recarregarLogs: () => void;
   cadastrarPolicial: (novoPolicial: Usuario) => Promise<{ success: boolean; error?: string }>;
   processDevolucao: (
     cautId: string, 
@@ -62,6 +64,8 @@ export function ArmeiroView({
   cautelas,
   cautelaItens,
   auditoriaLogs,
+  logsStatus,
+  recarregarLogs,
   cadastrarPolicial,
   processDevolucao,
   processTransferirCautela,
@@ -1195,7 +1199,7 @@ export function ArmeiroView({
               <button
                 type="button"
                 onClick={handlePrintLogs}
-                disabled={!!printLogDate && !!printLogDateFim && printLogDateFim < printLogDate}
+                disabled={logsStatus !== 'pronto' || (!!printLogDate && !!printLogDateFim && printLogDateFim < printLogDate)}
                 className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold font-mono py-2 px-4 rounded-lg text-[10px] uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer glow-blue"
               >
                 <Printer className="h-3.5 w-3.5 text-white shrink-0" />
@@ -1206,7 +1210,26 @@ export function ArmeiroView({
 
           <div className="p-5" id="audit-logs-table-wrapper">
             <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-              {auditoriaLogs.map((log) => (
+              {logsStatus === 'carregando' && (
+                <div className="text-center py-3 text-xs text-slate-400 font-mono">Carregando histórico...</div>
+              )}
+              {logsStatus === 'sem_internet' && (
+                <div className="text-center py-3 text-xs text-amber-400 font-mono">Histórico será carregado quando houver internet.</div>
+              )}
+              {logsStatus === 'erro' && (
+                <div className="text-center py-3 text-xs text-amber-400 font-mono">
+                  Não foi possível carregar o histórico.{' '}
+                  <button type="button" onClick={recarregarLogs} className="underline cursor-pointer text-blue-400">
+                    Tentar de novo
+                  </button>
+                </div>
+              )}
+              {logsStatus === 'pronto' && auditoriaLogs.length > 200 && (
+                <div className="text-center py-2 text-[10px] text-slate-500 font-mono">
+                  Mostrando os 200 mais recentes de {auditoriaLogs.length}. Para ver tudo, use Imprimir Logs por data.
+                </div>
+              )}
+              {auditoriaLogs.slice(0, 200).map((log) => (
                 <div key={log.id_log} className="bg-slate-950/60 p-4 rounded-lg border border-slate-850/80 flex items-start gap-4 text-xs leading-relaxed font-mono hover:bg-slate-955/80 transition-all">
                   <div className="flex flex-col text-slate-500 shrink-0 text-right min-w-[70px]">
                     <span className="font-bold text-slate-400">{new Date(log.data_hora).toLocaleTimeString()}</span>
@@ -1236,7 +1259,7 @@ export function ArmeiroView({
                   </div>
                 </div>
               ))}
-              {auditoriaLogs.length === 0 && (
+              {logsStatus === 'pronto' && auditoriaLogs.length === 0 && (
                 <div className="text-center py-8 text-xs text-slate-500 font-mono">
                   Não há logs de segurança gerados nesta sessão.
                 </div>
